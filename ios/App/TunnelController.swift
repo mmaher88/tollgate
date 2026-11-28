@@ -37,7 +37,7 @@ final class TunnelController: ObservableObject {
     private var listsChangedAgain = false
     private var statusObserver: NSObjectProtocol?
     private var configurationObserver: NSObjectProtocol?
-    private let log = Logger(subsystem: "dev.tollgate.app", category: "tunnel")
+    private let log = AppLog(subsystem: "dev.tollgate.app", category: "tunnel")
 
     /// Set while a restart has Connect On Demand turned off. If the app is suspended or
     /// killed before the restart turns it back on, the next load does, so the tunnel does

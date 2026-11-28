@@ -13,12 +13,15 @@ import os
 /// network handed out, never the tunnel's own resolver, which would send the query straight
 /// back here. The raw records go to the core, which builds the reply. A lookup that fails
 /// or takes longer than 2 s is answered SERVFAIL.
+///
+/// Following that interface, it is also what tells the core that the network changed (see
+/// `pathChanged`).
 final class LocalNameResolver: LocalResolver, @unchecked Sendable {
     /// Longest wait for the network's resolver.
     static let timeout: TimeInterval = 2
     private static let anyType: UInt16 = 255
 
-    private let log = Logger(subsystem: "dev.tollgate.tunnel", category: "local-dns")
+    private let log = AppLog(subsystem: "dev.tollgate.tunnel", category: "local-dns")
     private let queue = DispatchQueue(label: "dev.tollgate.tunnel.local-dns")
     private let monitor = NWPathMonitor(prohibitedInterfaceTypes: [.other])
     private let engineState: OSAllocatedUnfairLock<Engine?>
@@ -26,6 +29,15 @@ final class LocalNameResolver: LocalResolver, @unchecked Sendable {
 
     // Only used on `queue`.
     private var interfaceIndex: UInt32 = 0
+    /// Where the device was attached as of the last path; nil before the first one.
+    private var attachment: Attachment?
+
+    /// The physical interface in use and its addresses. `interface` is empty while there is
+    /// no usable path.
+    private struct Attachment: Equatable {
+        var interface: String
+        var addresses: Set<String>
+    }
     private var lookups: [UInt64: Lookup] = [:]
     private var stopped = false
 
@@ -100,11 +112,54 @@ final class LocalNameResolver: LocalResolver, @unchecked Sendable {
         let network = interface.map { interface in
             ([interface.name] + path.gateways.map { "\($0)" }).joined(separator: " ")
         } ?? ""
-        let name = interface?.name ?? "none"
-        let index = interfaceIndex
-        log.info("local DNS interface \(name, privacy: .public) index=\(index, privacy: .public)")
         let engine = engineState.withLock { $0 }
         engine?.setNetwork(network: network)
+
+        let name = interface?.name ?? ""
+        let now = Attachment(interface: name, addresses: name.isEmpty ? [] : Self.addresses(of: name))
+        let before = attachment
+        attachment = now
+        guard before != now else { return }
+        let index = interfaceIndex
+        log.info("local DNS interface \(name.isEmpty ? "none" : name, privacy: .public) index=\(index, privacy: .public)")
+
+        // iOS hands out a new path for much that leaves connections alone: on cellular data
+        // a device log had one every few seconds on the same interface. Connections made
+        // before are only lost when the interface is another one, when it comes back after
+        // there was none, or when it loses an address they were bound to. Only then does the
+        // core drop its pooled connections and take back what it just learned from clients
+        // hanging up (`Engine.resetConnections`): doing that for every path kept it from
+        // ever learning which hosts an app pins. The first path and the loss of the path
+        // are not changes.
+        guard let before, !now.interface.isEmpty else { return }
+        let lost = before.addresses.subtracting(now.addresses).count
+        if before.interface != now.interface || lost > 0 {
+            let from = before.interface.isEmpty ? "none" : before.interface
+            log.info("network changed (\(from, privacy: .public) to \(now.interface, privacy: .public), \(lost, privacy: .public) addresses gone): dropping pooled upstream connections")
+            engine?.resetConnections()
+        }
+    }
+
+    /// The IPv4 and IPv6 addresses of an interface, as text.
+    private static func addresses(of interface: String) -> Set<String> {
+        var addresses: Set<String> = []
+        var list: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&list) == 0 else { return addresses }
+        defer { freeifaddrs(list) }
+        var next = list
+        while let entry = next {
+            next = entry.pointee.ifa_next
+            guard String(cString: entry.pointee.ifa_name) == interface,
+                  let address = entry.pointee.ifa_addr,
+                  address.pointee.sa_family == UInt8(AF_INET) || address.pointee.sa_family == UInt8(AF_INET6)
+            else { continue }
+            var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+            if getnameinfo(address, socklen_t(address.pointee.sa_len), &host, socklen_t(host.count),
+                           nil, 0, NI_NUMERICHOST) == 0 {
+                addresses.insert(String(cString: host))
+            }
+        }
+        return addresses
     }
 
     private func begin(id: UInt64, name: String, rtype: UInt16, rclass: UInt16) {

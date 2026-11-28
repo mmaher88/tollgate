@@ -141,6 +141,24 @@ Things to know:
   Compliance" for the encryption question.
 - A TestFlight build stops working 90 days after its upload.
 
+## Reporting a problem
+
+Home, Diagnostics, **Report a problem** sends what you write together with the build, the
+device, the settings, the counters and, unless switched off, the recent blocks and the logs
+of the app and the tunnel. It files them as an issue on this repository, titled "App
+report: ...", with the logs as comments. A report is therefore public, and its logs and
+blocks name sites the iPhone contacted. **Copy report** puts the same text on the clipboard
+instead and needs no token.
+
+The app and the tunnel keep their recent log lines, their own and the Rust core's, in the
+App Group (`logs/app.log` and `logs/tunnel.log`, a few hundred kilobytes each), so a report
+still has the tunnel's lines after the tunnel stopped or was killed.
+
+One-time setup: on GitHub, create a
+[fine-grained token](https://github.com/settings/personal-access-tokens/new) with repository
+access to this repository alone and the Issues permission set to Read and write, and paste
+it into the Report screen. It is kept in the iPhone's keychain.
+
 ## License
 
 MIT

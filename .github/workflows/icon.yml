@@ -1,0 +1,35 @@
+name: icon
+
+# Renders the app icon with Icon Composer's command-line tool, in every appearance, and
+# stores the pictures as an artifact: what the icon looks like, without a Mac.
+on:
+  push:
+    paths:
+      - ios/App/AppIcon.icon/**
+      - tooling/ci/render-icon.sh
+      - .github/workflows/icon.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: icon-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  render:
+    runs-on: xcode-27
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Render
+        run: tooling/ci/render-icon.sh build/icon ios/App/AppIcon.icon
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: icon-preview
+          path: build/icon
+          retention-days: 14
+          if-no-files-found: error

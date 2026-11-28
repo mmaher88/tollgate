@@ -10,7 +10,7 @@ import os
 /// is active, the system proxy settings point proxy-aware clients at the core's local proxy,
 /// which filters requests and passes pinned and Apple hosts through untouched.
 final class PacketTunnelProvider: NEPacketTunnelProvider {
-    private let log = Logger(subsystem: "dev.tollgate.tunnel", category: "provider")
+    private let log = AppLog(subsystem: "dev.tollgate.tunnel", category: "provider")
     /// Shown as "Tunnel started" in the app, from the heartbeat and from each stats reply.
     private let startedAt = Date()
     /// Read from the packet-flow callback queue and written from the provider queue. The
@@ -18,13 +18,14 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     private let engineState = OSAllocatedUnfairLock<Engine?>(initialState: nil)
 
     private var engine: Engine? { engineState.withLock { $0 } }
-    /// Watches `defaultPath` while the core runs.
-    private var pathObservation: NSKeyValueObservation?
-    /// Looks up local network names for the running engine.
+    /// Looks up local network names for the running engine, and tells it when the network
+    /// changed.
     private var localResolver: LocalNameResolver?
 
     override func startTunnel(options: [String: NSObject]?, completionHandler: @escaping (Error?) -> Void) {
         setLogger(logger: OSLogCoreLogger(subsystem: "dev.tollgate.core"), maxLevel: .info)
+        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?"
+        log.info("startTunnel, build \(build, privacy: .public)")
 
         guard let directory = AppGroup.coreDirectory else {
             log.error("App Group container unavailable")
@@ -49,8 +50,6 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         log.info("stopTunnel reason=\(reason.rawValue, privacy: .public)")
         // Always stop explicitly: the runtime thread holds the packet sink, so relying on
         // deinit would leave the core running.
-        pathObservation?.invalidate()
-        pathObservation = nil
         takeAndStopEngine()
         completionHandler()
     }
@@ -160,28 +159,9 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             }
             self.log.info("tunnel up")
             TunnelStartFailure.clear()
-            self.observeNetworkChanges()
             // Started only now that engineState is set, so the first batch finds the engine.
             Self.readPackets(engineState: self.engineState, flow: self.packetFlow, log: self.log)
             completionHandler(nil)
-        }
-    }
-
-    /// Drops the proxy's pooled upstream connections and the DoH connections when the
-    /// default path changes (for example from Wi-Fi to cellular), like apps connecting
-    /// directly would lose theirs.
-    /// The first value and changes to an unsatisfied path are ignored.
-    private func observeNetworkChanges() {
-        pathObservation?.invalidate()
-        pathObservation = observe(\.defaultPath, options: [.old, .new]) { [weak self] _, change in
-            guard let self,
-                  let old = change.oldValue ?? nil,
-                  let new = change.newValue ?? nil,
-                  new.status == .satisfied,
-                  !new.isEqual(to: old)
-            else { return }
-            self.log.info("network path changed: dropping pooled upstream connections")
-            self.engine?.resetConnections()
         }
     }
 
@@ -241,7 +221,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     /// still pending after stopTunnel keeps neither the stopped engine (with its lists) nor
     /// the flow alive, and ends the loop when it completes.
     private static func readPackets(engineState: OSAllocatedUnfairLock<Engine?>,
-                                    flow: NEPacketTunnelFlow, log: Logger) {
+                                    flow: NEPacketTunnelFlow, log: AppLog) {
         flow.readPackets { [weak flow] packets, _ in
             // Copy the engine out and call it outside the lock: takeAndStopEngine takes the
             // same lock on the provider queue.

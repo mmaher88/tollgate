@@ -47,6 +47,8 @@ targets:
         BGTaskSchedulerPermittedIdentifiers:
           - dev.tollgate.lists-refresh
         TollgateAppGroup: ${TOLLGATE_APP_GROUP}
+        # Where "Report a problem" files its issues.
+        TollgateRepository: ${TOLLGATE_REPO}
     entitlements:
       path: App/Tollgate.entitlements
       properties:
@@ -58,7 +60,8 @@ targets:
       base:
         TARGETED_DEVICE_FAMILY: "1"
         PRODUCT_BUNDLE_IDENTIFIER: ${TOLLGATE_BUNDLE_ID}
-        # App/AppIcon.icon (Icon Composer). Xcode also generates flat icons for iOS 17 to 25 from it.
+        # App/AppIcon.icon (Icon Composer), drawn by tooling/scripts/draw-icon.py. Xcode also
+        # generates flat icons for iOS 17 to 25 from it.
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         PROVISIONING_PROFILE_SPECIFIER: ${TOLLGATE_APP_PROFILE}
     dependencies:
