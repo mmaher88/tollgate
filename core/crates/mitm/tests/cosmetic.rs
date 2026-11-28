@@ -32,6 +32,9 @@ other.tollgate.test##.other-site-ad
 www.tollgate.test#@#.excepted
 ###ad-banner
 @@||www.tollgate.test^*/plain$generichide
+scripts.tollgate.test##.card:has-text(Sponsored)
+scripts.tollgate.test##.popup:remove()
+scripts.tollgate.test##body:style(overflow: auto !important)
 scripts.tollgate.test##+js(set-constant, ads.enabled, false)
 scripts.tollgate.test##+js(trusted-click-element, #accept)
 ";
@@ -160,7 +163,8 @@ fn nonce_of_addition(page: &str) -> String {
         format!(
             "<link rel=\"stylesheet\" href=\"/.tollgate/1/hide.css\" \
              referrerpolicy=\"unsafe-url\" nonce=\"{nonce}\">\
-             <script src=\"/.tollgate/1/page.js\" nonce=\"{nonce}\" async>"
+             <script src=\"/.tollgate/1/page.js\" referrerpolicy=\"unsafe-url\" \
+             nonce=\"{nonce}\" async>"
         )
     );
     nonce.to_string()
@@ -412,6 +416,22 @@ async fn a_page_with_scriptlet_rules_gets_them_before_everything_else() {
     assert!(!reply.body.contains("tollgateTrustedClickElement"));
     assert_eq!(s.origin.requests(), 1);
 
+    // The site's procedural rules come inside the page's script, and the style for what
+    // a plain selector picks in its stylesheet.
+    let reply = client
+        .get(&url("/.tollgate/1/page.js"), &[("referer", &page)])
+        .await;
+    let rules = concat!(
+        r#"})([{"selector":[{"type":"css-selector","arg":".card"},"#,
+        r#"{"type":"has-text","arg":"Sponsored"}]},"#,
+        r#"{"selector":[{"type":"css-selector","arg":".popup"}],"action":{"type":"remove"}}]);"#
+    );
+    assert!(reply.body.trim_end().ends_with(rules), "{}", reply.body);
+    let reply = client
+        .get(&url("/.tollgate/1/hide.css"), &[("referer", &page)])
+        .await;
+    assert!(reply.body.ends_with("body{overflow: auto !important}\n"));
+
     // A site without such rules gets no element for them, and an empty script if a page
     // from the browser's cache asks.
     let mut client = s.client().await;
@@ -419,6 +439,8 @@ async fn a_page_with_scriptlet_rules_gets_them_before_everything_else() {
     assert!(!reply.body.contains("scriptlets.js"));
     let reply = client.get(&s.url("/.tollgate/1/scriptlets.js"), &[]).await;
     assert_eq!((reply.status, reply.body.as_str()), (StatusCode::OK, ""));
+    let reply = client.get(&s.url("/.tollgate/1/page.js"), &[]).await;
+    assert!(reply.body.trim_end().ends_with("})(/*PROCEDURAL*/ []);"));
     s.proxy.stop().await;
 }
 

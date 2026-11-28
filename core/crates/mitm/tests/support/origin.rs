@@ -316,7 +316,7 @@ fn fixture(request: &Request<Incoming>) -> Response<OriginBody> {
 <meta charset="utf-8">
 {meta}
 <title>Tollgate fixture</title>
-<style nonce="abc">.box {{ height: 20px; }}</style>
+<style nonce="abc">.box {{ height: 20px; }} .fixed {{ position: fixed; top: -100px; }}</style>
 </head>
 <body>
 <div id="site" class="site-ad box">hidden by a rule for this site</div>
@@ -326,6 +326,20 @@ fn fixture(request: &Request<Incoming>) -> Response<OriginBody> {
 <div id="kept" class="article box">kept</div>
 <div id="excepted" class="excepted box">kept by an exception</div>
 <div id="toggled" class="box">hidden once its class is set</div>
+<div id="has-text" class="card box">Sponsored: hidden for its text</div>
+<div id="has-text-kept" class="card box">kept, with other text</div>
+<div id="upward" class="wrap box"><span class="inner">hidden for what it holds</span></div>
+<div id="styled" class="lock box">given another height</div>
+<div id="removed" class="pop box">Subscribe: removed</div>
+<div id="unlocked" class="gate locked box" data-locked="1">without its class and attribute</div>
+<div id="by-attr" data-sponsored="yes" class="box">hidden for an attribute</div>
+<div id="by-css" class="fixed box">hidden for its computed style</div>
+<div id="by-length" class="long box">hidden for having at least forty characters of text</div>
+<div id="short" class="long box">kept: short</div>
+<div id="by-xpath" class="box">hidden by an XPath expression</div>
+<div id="promoted" class="card box">Promoted: kept <span id="promoted-body" class="body">in another colour</span></div>
+<div id="on-path" class="on-path box">hidden on this path</div>
+<div id="off-path" class="off-path box">kept: hidden on another path</div>
 <script nonce="abc">
   window.fixtureRan = true;
   setTimeout(() => {{
@@ -335,6 +349,11 @@ fn fixture(request: &Request<Incoming>) -> Response<OriginBody> {
     late.textContent = 'hidden though added later';
     document.body.appendChild(late);
     document.getElementById('toggled').classList.add('toggled-ad');
+    const text = document.createElement('div');
+    text.id = 'late-text';
+    text.className = 'card box';
+    text.textContent = 'Sponsored: hidden for its text, though added later';
+    document.body.appendChild(text);
   }}, 200);
 </script>
 </body>

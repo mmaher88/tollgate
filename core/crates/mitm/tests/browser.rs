@@ -20,8 +20,9 @@ use support::{proxy, tls_origin};
 /// The fixture's site. Every name resolves to the origin (see [`Loopback`]).
 const NAME: &str = "www.tollgate.test";
 
-/// One rule for each element of the fixture that is hidden, and the exception for the one
-/// that is kept.
+/// One rule for each element of the fixture that is hidden or changed, and the exception
+/// for the one that is kept. The rules for the site alone, from `.card` on, are procedural
+/// ones or have an action.
 const RULES: &str = "\
 www.tollgate.test##.site-ad
 ##div[data-ad]
@@ -31,6 +32,19 @@ www.tollgate.test##.site-ad
 www.tollgate.test#@#.excepted
 ##.late-ad
 ##.toggled-ad
+www.tollgate.test##.card:has-text(Sponsored)
+www.tollgate.test##.inner:upward(.wrap)
+www.tollgate.test##.lock:style(height: 77px !important)
+www.tollgate.test##.pop:has-text(Subscribe):remove()
+www.tollgate.test##.gate:remove-class(locked)
+www.tollgate.test##.gate:remove-attr(data-locked)
+www.tollgate.test##div:matches-attr(\"/^data-spon/\"=\"yes\")
+www.tollgate.test##.fixed:matches-css(position: fixed)
+www.tollgate.test##.long:min-text-length(40)
+www.tollgate.test##:xpath(//div[@id=\"by-xpath\"])
+www.tollgate.test##.card:has-text(Promoted) > .body:style(color: rgb(1, 2, 3) !important)
+www.tollgate.test##:matches-path(/fixture) .on-path
+www.tollgate.test##:matches-path(/elsewhere) .off-path
 ";
 
 /// The site of the scriptlets page, and one rule for each scriptlet it checks: its scripts

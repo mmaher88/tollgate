@@ -13,16 +13,19 @@
 //! - `hide.css` holds the rules for the page's site and the generic rules that are not
 //!   keyed by a class or an id, as `selector{display:none!important}`. A stylesheet in the
 //!   `<head>` holds rendering back until it has loaded, so what it hides never shows.
+//!   It also holds the styles the page's rules give to what a selector picks (`:style()`).
 //! - `page.js` (see `page.js`) collects the classes and ids the page uses and posts them to
 //!   `selectors`, which answers with the generic rules they bring. A list has tens of
-//!   thousands of those, too many to hand to every page.
+//!   thousands of those, too many to hand to every page. It comes with the page's
+//!   procedural rules (`:has-text()`, `:upward()`, `:remove()` and the like), which it
+//!   applies as the page changes.
 //!
 //! Requests under [`PREFIX`] are answered here and never forwarded, so what the script
 //! posts stays on the device.
 //!
 //! Not covered: pages loaded over plain `http://` (browsers do not say there which
-//! requests are navigations), pages a service worker builds from files it fetched itself,
-//! and procedural rules (`:has-text()`, `:style()` and the like).
+//! requests are navigations) and pages a service worker builds from files it fetched
+//! itself.
 
 use http_body_util::{BodyExt, Full, Limited};
 use hyper::body::Incoming;
@@ -54,8 +57,11 @@ const HIDE_CSS: &str = "/.tollgate/1/hide.css";
 const PAGE_JS: &str = "/.tollgate/1/page.js";
 const SELECTORS: &str = "/.tollgate/1/selectors";
 
-/// The script served as `page.js`.
+/// The script served as `page.js`, with [`PROCEDURAL`] where the page's procedural rules
+/// go.
 const SCRIPT: &str = include_str!("page.js");
+/// The empty list in [`SCRIPT`] that a page's procedural rules take the place of.
+const PROCEDURAL: &str = "/*PROCEDURAL*/ []";
 
 /// Largest body `selectors` reads. The script posts at most 4,000 names of at most 128
 /// bytes at a time.
@@ -129,7 +135,10 @@ pub(crate) async fn answer(
         };
         served("text/javascript; charset=utf-8", script)
     } else if request.method() == Method::GET && path == PAGE_JS {
-        served("text/javascript; charset=utf-8", SCRIPT.to_string())
+        served(
+            "text/javascript; charset=utf-8",
+            page_js(ctx, engine, referrer),
+        )
     } else if request.method() == Method::POST && path == SELECTORS {
         let body = Limited::new(request.into_body(), MAX_SURVEY_BYTES);
         let Ok(body) = body.collect().await else {
@@ -176,17 +185,35 @@ fn allowlisted(ctx: &ProxyContext, page: &str) -> bool {
 }
 
 /// The stylesheet for the page at `page`: one rule for each selector, so that a selector
-/// the browser does not know costs only itself.
+/// the browser does not know costs only itself, and after them the styles the page's rules
+/// give to what a selector picks (`:style()`).
 fn hide_css(ctx: &ProxyContext, engine: &FilterEngine, page: &str) -> String {
     if allowlisted(ctx, page) {
         return String::new();
     }
+    let cosmetics = engine.page_cosmetics(page);
     let mut css = String::new();
-    for selector in engine.page_cosmetics(page).hide {
+    for selector in cosmetics.hide {
         css.push_str(&selector);
         css.push_str("{display:none!important}\n");
     }
+    for (selector, declarations) in cosmetics.styles {
+        css.push_str(&format!("{selector}{{{declarations}}}\n"));
+    }
     css
+}
+
+/// The script for the page at `page`: [`SCRIPT`] with the page's procedural rules.
+fn page_js(ctx: &ProxyContext, engine: &FilterEngine, page: &str) -> String {
+    if allowlisted(ctx, page) {
+        return SCRIPT.to_string();
+    }
+    let rules = engine.page_cosmetics(page).procedural;
+    if rules.is_empty() {
+        return SCRIPT.to_string();
+    }
+    // Each rule is a JSON object, and JSON is JavaScript.
+    SCRIPT.replacen(PROCEDURAL, &format!("[{}]", rules.join(",")), 1)
 }
 
 /// The generic rules that the classes and ids of `survey` bring to the page at `page`.
@@ -316,8 +343,8 @@ impl Page {
 
     /// The markup added to the page. Short, so that a `<meta charset>` after it stays within
     /// the first 1024 bytes, where browsers look for it; so the page's URL is not in it,
-    /// and the stylesheet's request names the page by its referrer, in full whatever the
-    /// page's referrer policy.
+    /// and the requests of its elements name the page by their referrer, in full whatever
+    /// the page's referrer policy.
     ///
     /// With `scriptlets`, the element for the page's scriptlets comes first: a script
     /// without `async` runs before anything after it in the page, so before the page's
@@ -334,7 +361,8 @@ impl Page {
         };
         format!(
             "{first}<link rel=\"stylesheet\" href=\"{HIDE_CSS}\" referrerpolicy=\"unsafe-url\" \
-             nonce=\"{nonce}\"><script src=\"{PAGE_JS}\" nonce=\"{nonce}\" async></script>"
+             nonce=\"{nonce}\"><script src=\"{PAGE_JS}\" referrerpolicy=\"unsafe-url\" \
+             nonce=\"{nonce}\" async></script>"
         )
     }
 
@@ -508,16 +536,22 @@ mod tests {
                 .count()
         };
         let addition = page.addition(false);
-        assert!(addition.len() < 256, "{}", addition.len());
+        assert!(addition.len() < 300, "{}", addition.len());
         assert_eq!(nonces(&addition), 2);
         assert!(addition.is_ascii());
         // With scriptlets, their element comes first, and holds the rest back: no async.
         let with_scriptlets = page.addition(true);
-        assert!(with_scriptlets.len() < 400, "{}", with_scriptlets.len());
+        assert!(with_scriptlets.len() < 450, "{}", with_scriptlets.len());
         assert_eq!(nonces(&with_scriptlets), 3);
         assert!(with_scriptlets.starts_with("<script src=\"/.tollgate/1/scriptlets.js\" "));
         assert!(with_scriptlets.ends_with(&addition));
         assert_eq!(with_scriptlets.matches("async").count(), 1);
+    }
+
+    #[test]
+    fn the_script_has_one_place_for_a_pages_procedural_rules() {
+        assert_eq!(SCRIPT.matches(PROCEDURAL).count(), 1);
+        assert!(SCRIPT.trim_end().ends_with(&format!("}})({PROCEDURAL});")));
     }
 
     #[test]

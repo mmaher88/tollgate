@@ -26,9 +26,9 @@ decision below.
 
 ## Non-goals (for now)
 
-- Procedural cosmetic rules (`:has-text()`, `:style()` and the like). (Element hiding and
-  scriptlets were added on 2026-11-28; see "Cosmetic filtering, stage 1" and "stage 2" at
-  the end.)
+- HTML filtering (`##^`, which rewrites a page's HTML before the browser parses it).
+  (Cosmetic filtering itself, with scriptlets and procedural rules, was added on
+  2026-11-28; see "Cosmetic filtering, stage 1" to "stage 3" at the end.)
 - YouTube app ads (served in the same streams as the video; unreliable even with MITM).
 - App Store distribution. (TestFlight for the owner's own testers was added on 2026-11-28;
   see the README.)
@@ -1182,7 +1182,8 @@ with earlier sections, this section wins.
     first tag or text, where the HTML parser makes a head for them. Only the start of
     the page is held back to find the place, at most 64 KiB; a page that does not show
     it by then, or does not start with markup, passes unchanged. The addition is under
-    256 bytes and holds no URL, so a `<meta charset>` after it stays within the first
+    300 bytes (450 with the element of stage 2) and holds no URL, so a `<meta charset>`
+    after it stays within the first
     1024 bytes, where browsers look for it.
   - `hide.css` holds the page's selectors, one rule each
     (`selector{display:none!important}`), so one the browser does not know costs only
@@ -1295,3 +1296,40 @@ Where this section disagrees with earlier sections, this section wins.
   own scripts do what each scriptlet is there to stop or change (31 checks, among them
   that an inline script emptied by `remove-node-text` does not run and that
   `trusted-click-element` clicks in the order of its rule) and reads the results.
+
+## Cosmetic filtering, stage 3: procedural rules (2026-11-28)
+
+The last kind of cosmetic rule: those that pick elements by more than a CSS selector, and
+those that do something other than hide. Where this section disagrees with earlier
+sections, this section wins.
+
+- **What is applied.** For a page's site (the engine takes no such rule for every site):
+  - picking: `:has-text()`, `:matches-attr()`, `:matches-css()`, `:matches-css-before()`,
+    `:matches-css-after()`, `:matches-path()`, `:min-text-length()`, `:upward()` and
+    `:xpath()`, chained, with plain selectors before, between and after them;
+  - doing: nothing (hide), `:style()`, `:remove()`, `:remove-attr()`, `:remove-class()`.
+- **Styles for a plain selector are a stylesheet's work.** `selector:style(declarations)`
+  goes into `hide.css` as `selector{declarations}`, with the page's other rules and as
+  early. The engine refuses declarations that could load something (`url()`); Tollgate
+  also leaves out those with a brace, which would end the rule they are put in.
+  `PageCosmetics::styles`.
+- **The rest is the page script's.** `PageCosmetics::procedural` holds the page's other
+  rules as the engine writes them, one JSON object each
+  (`{"selector": [{"type", "arg"}, ...], "action": {"type", "arg"}}`), and the proxy
+  puts them into `page.js` when it serves it for that page, so they are there when the
+  script starts and need no request of their own (and work under a
+  Content-Security-Policy in a `<meta>` element, which can refuse the script's
+  requests). The script applies them at once, when the page has loaded and whenever the
+  page changes, at most ten times a second and for at most a tenth of the time: a pass
+  that took long makes the next one wait ten times as long.
+- **Hiding and styling leave the page's own styles alone.** An element a rule picks gets
+  an attribute whose name is made up for each page load, and the script's stylesheet has
+  the rules for it (`display:none!important`, or the rule's declarations). An element
+  that no longer matches gets the attribute taken off again.
+- **Not applied.** A procedural operator inside `:has()` or `:not()`, and `:others()`,
+  `:watch-attr()`, `:matches-media()` and `:matches-prop()`: the engine passes such a
+  rule on as a plain selector, which a browser does not know and drops. A rule with a
+  step the script does not know is left out as a whole, never applied in part.
+- **Checked in a browser.** The fixture page of `tooling/scripts/browser-check.sh` has an
+  element for each operator and each action, one of them added after the page loaded,
+  and the check runs under every Content-Security-Policy of the fixture.

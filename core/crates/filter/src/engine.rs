@@ -6,6 +6,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use adblock::Engine;
+use adblock::cosmetic_filter_cache::ProceduralOrActionFilter;
 use adblock::lists::{FilterFormat, FilterSet, ParseOptions, ParsedLine, RuleTypes, parse_filter};
 use adblock::regex_manager::RegexManagerDiscardPolicy;
 use adblock::request::Request;
@@ -46,6 +47,15 @@ pub struct PageCosmetics {
     /// JavaScript to run on the page before its own scripts, for its scriptlet rules
     /// (`##+js(...)`); empty when it has none. See `crate::scriptlets`.
     pub script: String,
+    /// CSS declarations for what a selector picks (`selector:style(declarations)`), as
+    /// `(selector, declarations)`, sorted.
+    pub styles: Vec<(String, String)>,
+    /// The page's procedural rules, which a script has to apply: those that pick elements
+    /// by more than a selector (`:has-text()`, `:upward()`, `:matches-css()`, ...) and
+    /// those that do more than hide or style (`:remove()`, `:remove-attr()`,
+    /// `:remove-class()`). Each is a JSON object, `{"selector": [{"type", "arg"}, ...]}`
+    /// with an `"action": {"type", "arg"}` unless it hides; sorted.
+    pub procedural: Vec<String>,
 }
 
 /// Network rules and cosmetic rules. `Send + Sync`.
@@ -134,9 +144,9 @@ impl FilterEngine {
         }
     }
 
-    /// What the cosmetic rules (`##`, `#@#`) say about the page at `url`: what to hide, and
-    /// the script of its scriptlet rules. Procedural rules and `:style()` are not in it. A
-    /// URL the engine cannot parse gets nothing hidden, no generic rules and no script.
+    /// What the cosmetic rules (`##`, `#@#`) say about the page at `url`: what to hide and
+    /// to style, the script of its scriptlet rules and its procedural rules. A URL the
+    /// engine cannot parse gets none of them, and no generic rules.
     pub fn page_cosmetics(&self, url: &str) -> PageCosmetics {
         let url = lowercase_authority(url);
         if Request::new(&url, &url, "document", "GET").is_err() {
@@ -145,11 +155,29 @@ impl FilterEngine {
         let resources = self.engine.url_cosmetic_resources(&url);
         let mut hide: Vec<String> = resources.hide_selectors.into_iter().collect();
         hide.sort_unstable();
+        let mut styles = Vec::new();
+        let mut procedural = Vec::new();
+        for rule in resources.procedural_actions {
+            let Ok(parsed) = serde_json::from_str::<ProceduralOrActionFilter>(&rule) else {
+                continue;
+            };
+            match parsed.as_css() {
+                // The engine refuses declarations that could load something (`url()`); a
+                // brace would end the rule the declarations are put in.
+                Some((_, declarations)) if declarations.contains(['{', '}']) => {}
+                Some(style) => styles.push(style),
+                None => procedural.push(rule),
+            }
+        }
+        styles.sort_unstable();
+        procedural.sort_unstable();
         PageCosmetics {
             hide,
             exceptions: resources.exceptions,
             generic: !resources.generichide,
             script: scriptlets::wrapped(&resources.injected_script),
+            styles,
+            procedural,
         }
     }
 

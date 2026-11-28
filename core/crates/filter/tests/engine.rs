@@ -325,6 +325,57 @@ fn cosmetic_rules_survive_engine_dat() {
     );
 }
 
+const PROCEDURAL: &str = "\
+example.com##.card:has-text(Sponsored)
+example.com##.inner:upward(2)
+example.com##.popup:remove()
+example.com##.gate:remove-class(locked)
+example.com##body:style(overflow: auto !important)
+example.com##.lock:style(height: auto } body { display: none)
+example.com##.banner:style(background: url(https://elsewhere.example/x))
+example.com##.card:has-text(Promoted) > .body:style(color: red)
+other.example##.card:has-text(Elsewhere)
+##.generic:has-text(Anywhere)
+";
+
+#[test]
+fn a_page_gets_its_style_rules_and_its_procedural_rules_apart() {
+    let page = engine(PROCEDURAL).page_cosmetics("https://www.example.com/");
+    // A style for what a plain selector picks is a stylesheet's work. Declarations that
+    // would end the rule they are put in, or load something, are left out.
+    assert_eq!(
+        page.styles,
+        [("body".to_string(), "overflow: auto !important".to_string())]
+    );
+    // The rest is a script's: picking by more than a selector, and doing more than
+    // hiding or styling.
+    assert_eq!(
+        page.procedural,
+        [
+            r#"{"selector":[{"type":"css-selector","arg":".card"},{"type":"has-text","arg":"Promoted"},{"type":"css-selector","arg":" > .body"}],"action":{"type":"style","arg":"color: red"}}"#,
+            r#"{"selector":[{"type":"css-selector","arg":".card"},{"type":"has-text","arg":"Sponsored"}]}"#,
+            r#"{"selector":[{"type":"css-selector","arg":".gate"}],"action":{"type":"remove-class","arg":"locked"}}"#,
+            r#"{"selector":[{"type":"css-selector","arg":".inner"},{"type":"upward","arg":"2"}]}"#,
+            r#"{"selector":[{"type":"css-selector","arg":".popup"}],"action":{"type":"remove"}}"#,
+        ]
+    );
+    assert!(page.hide.is_empty(), "{:?}", page.hide);
+    // Another site gets none of it, and a procedural rule for every site is not taken.
+    let elsewhere = engine(PROCEDURAL).page_cosmetics("https://elsewhere.example/");
+    assert!(elsewhere.styles.is_empty() && elsewhere.procedural.is_empty());
+}
+
+#[test]
+fn procedural_rules_survive_engine_dat() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("engine.dat");
+    std::fs::write(&path, engine(PROCEDURAL).serialize()).unwrap();
+    let loaded = FilterEngine::load(&path).unwrap();
+    let page = loaded.page_cosmetics("https://example.com/");
+    assert_eq!(page.styles.len(), 1);
+    assert_eq!(page.procedural.len(), 5);
+}
+
 const SCRIPTLETS: &str = "\
 example.com##+js(set-constant, ads.enabled, false)
 example.com##+js(aopr, adsBlocked)
