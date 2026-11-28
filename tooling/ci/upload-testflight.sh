@@ -8,7 +8,7 @@
 #   TEAM_ID          10-character Apple developer Team ID
 #   ASC_KEY_ID       App Store Connect API key ID
 #   ASC_ISSUER_ID    App Store Connect API issuer ID
-#   ASC_PRIVATE_KEY  the key's AuthKey_<id>.p8 file, as its text or base64-encoded
+#   ASC_PRIVATE_KEY  the key's AuthKey_<id>.p8 file (the forms asc-private-key.sh accepts)
 #
 # Signing is automatic: with the API key Xcode creates (or reuses) a distribution certificate
 # that Apple manages and the App Store profiles of the app and the tunnel. Nothing is
@@ -16,6 +16,8 @@
 # signed already (CI signs it for development), because the export takes the entitlements,
 # Network Extensions and the App Group, from the archive's signature.
 set -euo pipefail
+# shellcheck source=SCRIPTDIR/asc-private-key.sh
+source "$(dirname "${BASH_SOURCE[0]}")/asc-private-key.sh"
 
 : "${TEAM_ID:?}" "${ASC_KEY_ID:?}" "${ASC_ISSUER_ID:?}" "${ASC_PRIVATE_KEY:?}"
 
@@ -25,12 +27,7 @@ WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
 KEY="$WORK/AuthKey_$ASC_KEY_ID.p8"
-if printf '%s' "$ASC_PRIVATE_KEY" | grep -q 'BEGIN PRIVATE KEY'; then
-    printf '%s\n' "$ASC_PRIVATE_KEY" > "$KEY"
-else
-    printf '%s' "$ASC_PRIVATE_KEY" | base64 --decode > "$KEY"
-fi
-chmod 600 "$KEY"
+write_asc_private_key "$KEY" || { echo "error: ASC_PRIVATE_KEY is not a .p8 key" >&2; exit 1; }
 
 # manageAppVersionAndBuildNumber: keep the build number CI stamped, which the app shows under
 # Diagnostics. testFlightInternalTestingOnly: the build cannot be released publicly.
