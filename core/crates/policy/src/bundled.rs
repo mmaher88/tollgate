@@ -341,5 +341,16 @@ static LEARNED_PINS: &[&str] = &[
     // meta-ohttp-relay-prod.fastly-edge.com after UnknownCa". Meta's OHTTP relay, run by
     // Fastly, carries only requests encrypted to Meta's gateway, so passing it through
     // loses no filtering.
-    "meta-ohttp-relay-prod.fastly-edge.com",
+    // Device log of 2026-11-28 (a problem report from build 52; the Facebook and Messenger
+    // apps on iOS 27.2.1): "learned certificate pin for scontent.xx.fbcdn.net after
+    // BadCertificate". The apps load their media from many such hosts, one for each of
+    // Meta's sites (scontent-<site>.xx.fbcdn.net, video-<site>.xx.fbcdn.net) and for each
+    // cache inside a provider's network (under fna.fbcdn.net), and each failed until it was
+    // learned: the previews of reels shared in Messenger stayed empty. AdGuard
+    // HttpsExclusions (at fd2030e) android.txt excludes xx.fbcdn.net and fna.fbcdn.net for
+    // the Facebook app. These hosts serve media, so passing them through loses no
+    // filtering. Meta's API hosts (graph., gateway. and web.facebook.com in the same log)
+    // are left to pin learning: other apps report to graph.facebook.com, where filtering
+    // can block them, until a Meta app on the device makes it a pin.
+    "*.fna.fbcdn.net", "*.xx.fbcdn.net", "meta-ohttp-relay-prod.fastly-edge.com",
 ];

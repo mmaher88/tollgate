@@ -420,11 +420,16 @@ impl Learning {
         self.silent_flood.clear();
         self.silent_suppressed_until = Some(now.saturating_add(SILENT_SUPPRESS_SECS));
         if starting || taken_back > 0 {
+            // Named, so that a log shows whether the hosts are one app's (it pins them) or
+            // unrelated ones (a common cause).
+            let mut hosts: Vec<&str> = self.silent_hosts.keys().map(String::as_str).collect();
+            hosts.sort_unstable();
             log::info!(
-                "silent refusals on {} hosts within {SILENT_BURST_SECS} s have a common \
+                "silent refusals on {} hosts within {SILENT_BURST_SECS} s ({}) have a common \
                  cause: took back {taken_back} certificate pins learned from silent refusals, \
                  learning nothing from them for {SILENT_SUPPRESS_SECS} s",
-                self.silent_hosts.len()
+                hosts.len(),
+                hosts.join(", ")
             );
         }
     }

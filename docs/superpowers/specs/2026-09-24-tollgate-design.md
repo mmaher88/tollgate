@@ -1102,3 +1102,34 @@ section wins.
   for another name would undo the rule that keeps captive portals and wrong device clocks
   from making pins.
 - On-device checks: `docs/experiments/alpha2.md` (E31 to E38).
+
+## Real network changes, and Meta's media hosts (2026-11-28)
+
+From the first problem report sent from the app (build 52, on cellular data): the
+previews of reels shared in Messenger stayed empty. Where this section disagrees with
+earlier sections, this section wins.
+
+- **Only a real change of network is one.** The report's log had `network path changed`
+  every 2 to 14 seconds for seven minutes, with the same interface (`pdp_ip0`)
+  throughout: iOS kept handing out new paths that `NWPath.isEqual(to:)` calls different
+  (why is not known; a path also carries iOS's estimate of the link). Each one dropped
+  the pooled upstream and DoH connections and ran `Policy::on_network_change`, which
+  takes back the pins learned from silent refusals in the last 60 s and forgets the
+  refusals pending and those counted for a flood. So no silent pin lasted (the log shows
+  `gateway.facebook.com` learned and dropped 2 s later) and no flood could ever be
+  counted, while clients hung up 409 times. The tunnel no longer watches `defaultPath`.
+  `LocalNameResolver`, which already follows the physical interface with
+  `NWPathMonitor`, keeps that interface's name and its addresses, and calls
+  `Engine.resetConnections` only when the interface is another one, when it is back
+  after there was none, or when it lost an address: what loses the connections made
+  before. The first path and the loss of the path are not changes, as before. It logs
+  `network changed (<from> to <to>, <n> addresses gone)`, and the interface line only
+  when the interface or its addresses changed, not for every path. Addresses are not
+  logged: a report is public.
+- **Meta's media hosts are passed through.** `*.xx.fbcdn.net` and `*.fna.fbcdn.net` join
+  the `LearnedPins` group: the report's log learned `scontent.xx.fbcdn.net` after
+  `BadCertificate`, the apps use one such host for each of Meta's sites and each cache
+  in a provider's network, and each failed until it was learned. Meta's API hosts stay
+  with pin learning, since other apps report to `graph.facebook.com`.
+- **A burst names its hosts.** The `silent refusals on <n> hosts within 10 s` line lists
+  them, so that a log shows whether they are one app's.

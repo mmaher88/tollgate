@@ -18,9 +18,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     private let engineState = OSAllocatedUnfairLock<Engine?>(initialState: nil)
 
     private var engine: Engine? { engineState.withLock { $0 } }
-    /// Watches `defaultPath` while the core runs.
-    private var pathObservation: NSKeyValueObservation?
-    /// Looks up local network names for the running engine.
+    /// Looks up local network names for the running engine, and tells it when the network
+    /// changed.
     private var localResolver: LocalNameResolver?
 
     override func startTunnel(options: [String: NSObject]?, completionHandler: @escaping (Error?) -> Void) {
@@ -51,8 +50,6 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         log.info("stopTunnel reason=\(reason.rawValue, privacy: .public)")
         // Always stop explicitly: the runtime thread holds the packet sink, so relying on
         // deinit would leave the core running.
-        pathObservation?.invalidate()
-        pathObservation = nil
         takeAndStopEngine()
         completionHandler()
     }
@@ -162,28 +159,9 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             }
             self.log.info("tunnel up")
             TunnelStartFailure.clear()
-            self.observeNetworkChanges()
             // Started only now that engineState is set, so the first batch finds the engine.
             Self.readPackets(engineState: self.engineState, flow: self.packetFlow, log: self.log)
             completionHandler(nil)
-        }
-    }
-
-    /// Drops the proxy's pooled upstream connections and the DoH connections when the
-    /// default path changes (for example from Wi-Fi to cellular), like apps connecting
-    /// directly would lose theirs.
-    /// The first value and changes to an unsatisfied path are ignored.
-    private func observeNetworkChanges() {
-        pathObservation?.invalidate()
-        pathObservation = observe(\.defaultPath, options: [.old, .new]) { [weak self] _, change in
-            guard let self,
-                  let old = change.oldValue ?? nil,
-                  let new = change.newValue ?? nil,
-                  new.status == .satisfied,
-                  !new.isEqual(to: old)
-            else { return }
-            self.log.info("network path changed: dropping pooled upstream connections")
-            self.engine?.resetConnections()
         }
     }
 
