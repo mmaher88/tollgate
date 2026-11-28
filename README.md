@@ -92,48 +92,54 @@ To try the core on Linux without a phone, run `devproxy` (see
 ## TestFlight
 
 A push to `main` is also uploaded to TestFlight, and so is a manual run that asks for it:
+Actions, **ios**, **Run workflow**, pick the branch and tick "Also upload this build to
+TestFlight". From a terminal:
 
 ```bash
 gh workflow run ios.yml --repo mmaher88/tollgate --ref <branch> -f testflight=true
 ```
 
-CI signs the archive it already built a second time, with an Apple Distribution certificate
-and App Store profiles, and uploads it with `altool`. Apple processes a build for a few
-minutes before it shows up in TestFlight. The build number is the run number, as in the
-development build, so App Store Connect refuses the upload of a re-run of a run that already
-uploaded; start a new run instead.
+CI exports the archive it already built a second time, for App Store Connect. Xcode signs
+that export with a distribution certificate and App Store profiles that Apple manages,
+through an App Store Connect API key, and uploads it. No certificate or profile is created
+or stored for it. Apple processes a build for 5 to 15 minutes before it shows up in
+TestFlight. The build number is the run number, as in the development build, so App Store
+Connect refuses the upload of a re-run of a run that already uploaded; start a new run
+instead.
 
-One-time setup, after the signing setup above:
+One-time setup, all of it in a browser:
 
-1. In App Store Connect, Apps, add a new iOS app with the app's bundle ID from
-   `tooling/config.env`. The API cannot create it. The name has to be unique on the App
-   Store, so "Tollgate" alone may be taken.
-2. In Users and Access, Integrations, create a second Team API key with the Developer role.
-   CI uploads with it, so the Admin key stays on the workstation. Add it to
-   `~/.config/tollgate/asc.env`:
+1. In App Store Connect, [Apps](https://appstoreconnect.apple.com/apps), add a new iOS app
+   with the app's bundle ID from `tooling/config.env` and any SKU. The name has to be unique
+   on the App Store, so "Tollgate" alone may be taken; it is only shown in TestFlight.
+2. Have a Team API key with the Admin role (Users and Access, Integrations, App Store
+   Connect API). Lesser roles may not create the distribution certificate. A key made for
+   another app works here too.
+3. Add three secrets to this repository (Settings, Secrets and variables, Actions):
 
-   ```bash
-   ASC_UPLOAD_KEY_ID="YYYY"
-   ASC_UPLOAD_KEY_PATH="~/.config/tollgate/AuthKey_YYYY.p8"
-   ```
-3. `tooling/asc/provision.py testflight` creates the Apple Distribution certificate and the
-   App Store profiles, and says whether the app from step 1 exists.
-4. `tooling/asc/push-secrets.sh` stores them and the upload key as repository secrets.
-   Until it has, a push to `main` skips the upload.
-5. After the first upload, in App Store Connect, TestFlight, create an internal testing
-   group with automatic distribution and add yourself, then accept the invitation in the
-   TestFlight app on the iPhone.
+   | Secret | Value |
+   | --- | --- |
+   | `ASC_KEY_ID` | the key's Key ID |
+   | `ASC_ISSUER_ID` | the Issuer ID |
+   | `ASC_PRIVATE_KEY` | the full contents of the key's `.p8` file |
+
+   Until they exist a push to `main` skips the upload, and a manual run that asked for it
+   fails within seconds and says which secret is missing or looks mistyped.
+4. Run the workflow as above.
+5. In App Store Connect open the app, TestFlight, Internal Testing, create a group and add
+   yourself, then install the build from the TestFlight app on the iPhone.
 
 Things to know:
 
-- Internal testers are members of the App Store Connect team and get builds without a
-  review. External testers need Apple's beta review.
+- The archive is still signed with the development certificate from the signing setup
+  above, because the export takes the app's entitlements from that signature. TestFlight
+  therefore needs those secrets too.
+- Builds are marked for internal testing only: they do not go through review and cannot be
+  released publicly. Internal testers are members of the App Store Connect team.
 - Each build waits in App Store Connect as "Missing Compliance" until its encryption
   question is answered, because `ios/project.yml` does not set
   `ITSAppUsesNonExemptEncryption`.
 - A TestFlight build stops working 90 days after its upload.
-- The certificate and the profiles last a year. `provision.py testflight` and
-  `push-secrets.sh` replace them.
 
 ## License
 

@@ -17,8 +17,6 @@ Commands (all idempotent):
   cert         create an Apple Development certificate and a macOS-compatible .p12
   profiles     (re)create development profiles and verify their entitlements
   setup        device (or --udid/--name), bundle-ids, cert (if missing), profiles
-  testflight   create an Apple Distribution certificate (if missing) and the App Store
-               profiles, which CI needs to upload builds to TestFlight
 """
 from __future__ import annotations
 
@@ -32,7 +30,6 @@ import re
 import secrets
 import subprocess
 import sys
-from dataclasses import dataclass
 from pathlib import Path
 
 import jwt
@@ -49,30 +46,6 @@ API = "https://api.appstoreconnect.apple.com/v1"
 ASC_ENV_FILE = Path("~/.config/tollgate/asc.env").expanduser()
 ASC_VARIABLES = ("ASC_KEY_ID", "ASC_ISSUER_ID", "ASC_KEY_PATH")
 CAPABILITIES = ("NETWORK_EXTENSIONS", "APP_GROUPS")
-
-
-@dataclass(frozen=True)
-class Signing:
-    """One way of signing the app: its certificate and its two profiles."""
-    certificate_type: str  # certificateType of the App Store Connect API
-    profile_type: str      # profileType of the App Store Connect API
-    state_key: str         # key of the certificate's id in out/state.json
-    prefix: str            # out/<prefix>-cert.p12, <prefix>-cert.password, ...
-    p12_name: bytes        # friendly name of the identity in the .p12
-    # (config key of the bundle ID, config key of the profile name, file name in out/)
-    profiles: tuple[tuple[str, str, str], ...]
-
-
-# Builds installed over USB on registered devices.
-DEVELOPMENT = Signing(
-    "DEVELOPMENT", "IOS_APP_DEVELOPMENT", "certificate_id", "dev", b"Tollgate Development",
-    (("TOLLGATE_BUNDLE_ID", "TOLLGATE_APP_PROFILE", "app.mobileprovision"),
-     ("TOLLGATE_TUNNEL_BUNDLE_ID", "TOLLGATE_TUNNEL_PROFILE", "tunnel.mobileprovision")))
-# Builds uploaded to App Store Connect for TestFlight.
-DISTRIBUTION = Signing(
-    "DISTRIBUTION", "IOS_APP_STORE", "distribution_certificate_id", "dist", b"Tollgate Distribution",
-    (("TOLLGATE_BUNDLE_ID", "TOLLGATE_APP_STORE_PROFILE", "app-store.mobileprovision"),
-     ("TOLLGATE_TUNNEL_BUNDLE_ID", "TOLLGATE_TUNNEL_STORE_PROFILE", "tunnel-store.mobileprovision")))
 
 
 # ---------- pure helpers (unit tested) ----------
@@ -111,33 +84,20 @@ def make_csr(private_key: rsa.RSAPrivateKey, common_name: str) -> str:
     return csr.public_bytes(serialization.Encoding.PEM).decode()
 
 
-def make_p12(private_key, cert_der: bytes, password: str, name: bytes = DEVELOPMENT.p12_name) -> bytes:
+def make_p12(private_key, cert_der: bytes, password: str) -> bytes:
     cert = x509.load_der_x509_certificate(cert_der)
     encryption = (serialization.PrivateFormat.PKCS12.encryption_builder()
                   .kdf_rounds(50000)
                   .key_cert_algorithm(pkcs12.PBES.PBESv1SHA1And3KeyTripleDESCBC)
                   .hmac_hash(hashes.SHA1())
                   .build(password.encode()))
-    return pkcs12.serialize_key_and_certificates(name, private_key, cert, None, encryption)
+    return pkcs12.serialize_key_and_certificates(b"Tollgate Development", private_key, cert, None, encryption)
 
 
 def profile_plist(profile_bytes: bytes) -> dict:
     start = profile_bytes.index(b"<?xml")
     end = profile_bytes.index(b"</plist>") + len(b"</plist>")
     return plistlib.loads(profile_bytes[start:end])
-
-
-def profile_request(name: str, profile_type: str, bundle_id: str, certificate_id: str,
-                    device_ids: list[str]) -> dict:
-    """The body of POST /profiles. An App Store profile lists no devices."""
-    relationships = {
-        "bundleId": {"data": {"type": "bundleIds", "id": bundle_id}},
-        "certificates": {"data": [{"type": "certificates", "id": certificate_id}]},
-    }
-    if device_ids:
-        relationships["devices"] = {"data": [{"type": "devices", "id": d} for d in device_ids]}
-    return {"data": {"type": "profiles", "attributes": {"name": name, "profileType": profile_type},
-                     "relationships": relationships}}
 
 
 # ---------- API client ----------
@@ -268,49 +228,50 @@ def load_state() -> dict:
     return json.loads(p.read_text()) if p.exists() else {}
 
 
-def cmd_cert(c: Client, signing: Signing = DEVELOPMENT, force: bool = False) -> None:
+def cmd_cert(c: Client, force: bool = False) -> None:
     state = load_state()
-    stem = f"{signing.prefix}-cert"
-    if not force and state.get(signing.state_key) and (OUT / f"{stem}.p12").exists():
-        live = {cert["id"] for cert in
-                c.get_all("/certificates", {"filter[certificateType]": signing.certificate_type, "limit": 200})}
-        if state[signing.state_key] in live:
-            print(f"certificate {state[signing.state_key]} already present; use --force to replace")
+    if not force and state.get("certificate_id") and (OUT / "dev-cert.p12").exists():
+        live = {cert["id"] for cert in c.get_all("/certificates", {"filter[certificateType]": "DEVELOPMENT", "limit": 200})}
+        if state["certificate_id"] in live:
+            print(f"certificate {state['certificate_id']} already present; use `cert --force` to replace")
             return
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     created = c.request("POST", "/certificates", json={"data": {"type": "certificates", "attributes": {
-        "certificateType": signing.certificate_type, "csrContent": make_csr(key, "Tollgate CI")}}})["data"]
+        "certificateType": "DEVELOPMENT", "csrContent": make_csr(key, "Tollgate CI")}}})["data"]
     cert_der = base64.b64decode(created["attributes"]["certificateContent"])
     password = secrets.token_urlsafe(24)
-    write_secret(OUT / f"{signing.prefix}-key.pem", key.private_bytes(serialization.Encoding.PEM,
+    write_secret(OUT / "dev-key.pem", key.private_bytes(serialization.Encoding.PEM,
                  serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
-    write_secret(OUT / f"{stem}.cer", cert_der)
-    write_secret(OUT / f"{stem}.p12", make_p12(key, cert_der, password, signing.p12_name))
-    write_secret(OUT / f"{stem}.password", password.encode())
-    write_secret(OUT / "state.json", json.dumps({**state, signing.state_key: created["id"]}).encode())
-    print(f"created certificate {created['id']} ({created['attributes'].get('name')})")
+    write_secret(OUT / "dev-cert.cer", cert_der)
+    write_secret(OUT / "dev-cert.p12", make_p12(key, cert_der, password))
+    write_secret(OUT / "dev-cert.password", password.encode())
+    write_secret(OUT / "state.json", json.dumps({"certificate_id": created["id"]}).encode())
+    print(f"created Apple Development certificate {created['id']} ({created['attributes'].get('name')})")
 
 
-def cmd_profiles(c: Client, cfg: dict, signing: Signing = DEVELOPMENT) -> None:
-    cert_id = load_state().get(signing.state_key) or sys.exit("run `cert` first")
-    device_ids = []
-    if signing is DEVELOPMENT:
-        # Apple TVs also register under the IOS platform but are rejected by iOS profiles.
-        device_ids = [d["id"] for d in
-                      c.get_all("/devices", {"filter[platform]": "IOS", "filter[status]": "ENABLED", "limit": 200})
-                      if d["attributes"].get("deviceClass") in ("IPHONE", "IPAD", "IPOD")]
-        if not device_ids:
-            sys.exit("no enabled iOS devices; run `device` first")
-    installs_on = f"{len(device_ids)} device(s)" if device_ids else "TestFlight"
+def cmd_profiles(c: Client, cfg: dict) -> None:
+    cert_id = load_state().get("certificate_id") or sys.exit("run `cert` first")
+    # Apple TVs also register under the IOS platform but are rejected by iOS profiles.
+    devices = [{"type": "devices", "id": d["id"]} for d in
+               c.get_all("/devices", {"filter[platform]": "IOS", "filter[status]": "ENABLED", "limit": 200})
+               if d["attributes"].get("deviceClass") in ("IPHONE", "IPAD", "IPOD")]
+    if not devices:
+        sys.exit("no enabled iOS devices; run `device` first")
     team_ids = set()
-    for bundle_key, name_key, out_name in signing.profiles:
-        identifier, profile_name = cfg[bundle_key], cfg[name_key]
+    for identifier, profile_name, out_name in (
+            (cfg["TOLLGATE_BUNDLE_ID"], cfg["TOLLGATE_APP_PROFILE"], "app.mobileprovision"),
+            (cfg["TOLLGATE_TUNNEL_BUNDLE_ID"], cfg["TOLLGATE_TUNNEL_PROFILE"], "tunnel.mobileprovision")):
         bundle = find_bundle_id(c, identifier) or sys.exit(f"{identifier} missing; run `bundle-ids` first")
         for old in c.get_all("/profiles", {"filter[name]": profile_name}):
             if old["attributes"]["name"] == profile_name:
                 c.request("DELETE", f"/profiles/{old['id']}")
-        created = c.request("POST", "/profiles", json=profile_request(
-            profile_name, signing.profile_type, bundle["id"], cert_id, device_ids))["data"]
+        created = c.request("POST", "/profiles", json={"data": {
+            "type": "profiles",
+            "attributes": {"name": profile_name, "profileType": "IOS_APP_DEVELOPMENT"},
+            "relationships": {
+                "bundleId": {"data": {"type": "bundleIds", "id": bundle["id"]}},
+                "certificates": {"data": [{"type": "certificates", "id": cert_id}]},
+                "devices": {"data": devices}}}})["data"]
         blob = base64.b64decode(created["attributes"]["profileContent"])
         write_secret(OUT / out_name, blob)
         info = profile_plist(blob)
@@ -318,28 +279,15 @@ def cmd_profiles(c: Client, cfg: dict, signing: Signing = DEVELOPMENT) -> None:
         team_ids.update(info.get("TeamIdentifier", []))
         ne = ents.get("com.apple.developer.networking.networkextension", [])
         groups = ents.get("com.apple.security.application-groups", [])
-        print(f"{profile_name}: {installs_on}, network extensions {ne}, app groups {groups}")
+        print(f"{profile_name}: {len(devices)} device(s), network extensions {ne}, app groups {groups}")
         if "packet-tunnel-provider" not in ne:
             print(f"  WARNING: packet-tunnel-provider missing from {profile_name}")
         if cfg["TOLLGATE_APP_GROUP"] not in groups:
-            print(f"  WARNING: {cfg['TOLLGATE_APP_GROUP']} not assigned to {identifier}; assign it in the portal and rerun this command")
+            print(f"  WARNING: {cfg['TOLLGATE_APP_GROUP']} not assigned to {identifier}; assign it in the portal and rerun `profiles`")
     if len(team_ids) != 1:
         sys.exit(f"unexpected team identifiers {team_ids}")
     write_secret(OUT / "team-id", team_ids.pop().encode())
     print("profiles written; run tooling/asc/push-secrets.sh to update the repo secrets")
-
-
-def cmd_testflight(c: Client, cfg: dict, force: bool = False) -> None:
-    cmd_cert(c, DISTRIBUTION, force)
-    cmd_profiles(c, cfg, DISTRIBUTION)
-    bundle_id = cfg["TOLLGATE_BUNDLE_ID"]
-    apps = [app for app in c.get_all("/apps", {"filter[bundleId]": bundle_id, "limit": 200})
-            if app["attributes"].get("bundleId") == bundle_id]
-    if apps:
-        print(f"App Store Connect app for {bundle_id}: {apps[0]['attributes'].get('name')}")
-    else:
-        # The API cannot create an app; an upload is refused until one exists.
-        print(f"next: in App Store Connect, Apps, add a new iOS app with the bundle ID {bundle_id}")
 
 
 def main() -> None:
@@ -356,8 +304,6 @@ def main() -> None:
     cert.add_argument("--force", action="store_true")
     sub.add_parser("profiles")
     sub.add_parser("setup", parents=[device_options])
-    testflight = sub.add_parser("testflight")
-    testflight.add_argument("--force", action="store_true", help="replace the distribution certificate")
     args = parser.parse_args()
 
     cfg = load_config(ROOT / "tooling" / "config.env")
@@ -369,7 +315,7 @@ def main() -> None:
     elif args.command == "bundle-ids":
         cmd_bundle_ids(c, cfg)
     elif args.command == "cert":
-        cmd_cert(c, force=args.force)
+        cmd_cert(c, args.force)
     elif args.command == "profiles":
         cmd_profiles(c, cfg)
     elif args.command == "setup":
@@ -377,8 +323,6 @@ def main() -> None:
         cmd_bundle_ids(c, cfg)
         cmd_cert(c)
         cmd_profiles(c, cfg)
-    elif args.command == "testflight":
-        cmd_testflight(c, cfg, args.force)
 
 
 if __name__ == "__main__":

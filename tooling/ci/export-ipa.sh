@@ -1,43 +1,14 @@
 #!/usr/bin/env bash
-# Exports a signed .ipa from the archive. Expects tooling/config.env exported and TEAM_ID set.
-#
-#   export-ipa.sh [archive] [export dir] [development|app-store]
-#
-# development (the default) signs for the registered devices, to install over USB.
-# app-store signs the same archive again with the distribution certificate and the App
-# Store profiles, for upload-testflight.sh.
+# Exports a development-signed .ipa from the archive. Expects tooling/config.env exported
+# and TEAM_ID set.
 set -euo pipefail
 
-: "${TEAM_ID:?}" "${TOLLGATE_BUNDLE_ID:?}" "${TOLLGATE_TUNNEL_BUNDLE_ID:?}" "${RUNNER_TEMP:?}"
+: "${TEAM_ID:?}" "${TOLLGATE_BUNDLE_ID:?}" "${TOLLGATE_TUNNEL_BUNDLE_ID:?}" \
+  "${TOLLGATE_APP_PROFILE:?}" "${TOLLGATE_TUNNEL_PROFILE:?}" "${RUNNER_TEMP:?}"
 
 ARCHIVE="${1:-build/Tollgate.xcarchive}"
 EXPORT_DIR="${2:-build/export}"
-KIND="${3:-development}"
-PLIST="$RUNNER_TEMP/ExportOptions-$KIND.plist"
-
-case "$KIND" in
-    development)
-        METHOD=debugging
-        CERTIFICATE="Apple Development"
-        APP_PROFILE="${TOLLGATE_APP_PROFILE:?}"
-        TUNNEL_PROFILE="${TOLLGATE_TUNNEL_PROFILE:?}"
-        OPTION="<key>thinning</key>
-    <string>&lt;none&gt;</string>"
-        ;;
-    app-store)
-        METHOD=app-store-connect
-        CERTIFICATE="Apple Distribution"
-        APP_PROFILE="${TOLLGATE_APP_STORE_PROFILE:?}"
-        TUNNEL_PROFILE="${TOLLGATE_TUNNEL_STORE_PROFILE:?}"
-        # Keep the build number CI stamped, which the app shows under Diagnostics.
-        OPTION="<key>manageAppVersionAndBuildNumber</key>
-    <false/>"
-        ;;
-    *)
-        echo "usage: $0 [archive] [export dir] [development|app-store]" >&2
-        exit 2
-        ;;
-esac
+PLIST="$RUNNER_TEMP/ExportOptions.plist"
 
 cat > "$PLIST" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -45,21 +16,22 @@ cat > "$PLIST" <<EOF
 <plist version="1.0">
 <dict>
     <key>method</key>
-    <string>${METHOD}</string>
+    <string>debugging</string>
     <key>signingStyle</key>
     <string>manual</string>
     <key>teamID</key>
     <string>${TEAM_ID}</string>
     <key>signingCertificate</key>
-    <string>${CERTIFICATE}</string>
+    <string>Apple Development</string>
     <key>provisioningProfiles</key>
     <dict>
         <key>${TOLLGATE_BUNDLE_ID}</key>
-        <string>${APP_PROFILE}</string>
+        <string>${TOLLGATE_APP_PROFILE}</string>
         <key>${TOLLGATE_TUNNEL_BUNDLE_ID}</key>
-        <string>${TUNNEL_PROFILE}</string>
+        <string>${TOLLGATE_TUNNEL_PROFILE}</string>
     </dict>
-    ${OPTION}
+    <key>thinning</key>
+    <string>&lt;none&gt;</string>
 </dict>
 </plist>
 EOF

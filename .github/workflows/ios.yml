@@ -37,6 +37,20 @@ jobs:
           echo "BUILD_NUMBER=${{ github.run_number }}" >> "$GITHUB_ENV"
           echo "BUILD_COMMIT=${SHA:0:7}" >> "$GITHUB_ENV"
 
+      # A push to main, and a manual run that asks for it, also go to TestFlight. Checked
+      # before the build, so that a manual run with a missing or mistyped secret fails within
+      # seconds. Until the secrets exist (README, TestFlight) a push to main skips the upload.
+      - name: Check TestFlight secrets
+        id: testflight
+        if: github.event_name == 'push' || inputs.testflight
+        env:
+          ASKED: ${{ inputs.testflight == true }}
+          DEV_CERT_P12_BASE64: ${{ secrets.DEV_CERT_P12_BASE64 }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+        run: tooling/ci/check-testflight-secrets.sh
+
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-ios
@@ -59,29 +73,12 @@ jobs:
           xcodegen --version
           cd ios && xcodegen generate
 
-      # A push to main, and a manual run that asks for it, also go to TestFlight. Until the
-      # distribution secrets exist (README, TestFlight) a push to main skips the upload.
       - name: Detect signing secrets
         id: signing
         env:
           P12: ${{ secrets.DEV_CERT_P12_BASE64 }}
-          DIST_P12: ${{ secrets.DIST_CERT_P12_BASE64 }}
-          ON_MAIN: ${{ github.event_name == 'push' }}
-          ASKED: ${{ inputs.testflight == true }}
         run: |
           if [ -n "$P12" ]; then echo "enabled=true" >> "$GITHUB_OUTPUT"; else echo "enabled=false" >> "$GITHUB_OUTPUT"; fi
-          testflight=false
-          if [ "$ON_MAIN" = true ] || [ "$ASKED" = true ]; then
-            if [ -n "$P12" ] && [ -n "$DIST_P12" ]; then
-              testflight=true
-            elif [ "$ASKED" = true ]; then
-              echo "::error::TestFlight upload requested, but the distribution secrets are not set (README, TestFlight)"
-              exit 1
-            else
-              echo "::notice::No distribution secrets, so this build is not uploaded to TestFlight"
-            fi
-          fi
-          echo "testflight=$testflight" >> "$GITHUB_OUTPUT"
 
       - name: Compile without signing
         if: steps.signing.outputs.enabled != 'true'
@@ -99,11 +96,6 @@ jobs:
           DEV_CERT_P12_PASSWORD: ${{ secrets.DEV_CERT_P12_PASSWORD }}
           APP_PROFILE_BASE64: ${{ secrets.APP_PROFILE_BASE64 }}
           TUNNEL_PROFILE_BASE64: ${{ secrets.TUNNEL_PROFILE_BASE64 }}
-          # The distribution certificate is only given to a run that uploads.
-          DIST_CERT_P12_BASE64: ${{ steps.signing.outputs.testflight == 'true' && secrets.DIST_CERT_P12_BASE64 || '' }}
-          DIST_CERT_P12_PASSWORD: ${{ secrets.DIST_CERT_P12_PASSWORD }}
-          APP_STORE_PROFILE_BASE64: ${{ secrets.APP_STORE_PROFILE_BASE64 }}
-          TUNNEL_STORE_PROFILE_BASE64: ${{ secrets.TUNNEL_STORE_PROFILE_BASE64 }}
         run: tooling/ci/install-signing.sh
 
       - name: Archive
@@ -131,23 +123,23 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
-      # The same archive, signed again for distribution. The upload comes last so that a
-      # refused upload still leaves the development .ipa above.
-      - name: Export for App Store Connect
-        if: steps.signing.outputs.testflight == 'true'
+      # The same archive, signed again for distribution with a certificate Apple manages. It
+      # comes last so that a refused upload still leaves the development .ipa above.
+      - name: Upload to TestFlight
+        if: steps.testflight.outputs.upload == 'true'
         env:
           TEAM_ID: ${{ vars.TEAM_ID }}
-        run: tooling/ci/export-ipa.sh build/Tollgate.xcarchive build/testflight app-store
-
-      - name: Upload to TestFlight
-        if: steps.signing.outputs.testflight == 'true'
-        env:
-          ASC_UPLOAD_KEY_ID: ${{ secrets.ASC_UPLOAD_KEY_ID }}
-          ASC_UPLOAD_ISSUER_ID: ${{ secrets.ASC_UPLOAD_ISSUER_ID }}
-          ASC_UPLOAD_KEY_P8_BASE64: ${{ secrets.ASC_UPLOAD_KEY_P8_BASE64 }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
         run: |
-          tooling/ci/upload-testflight.sh build/testflight/*.ipa
-          echo "Uploaded build $BUILD_NUMBER ($BUILD_COMMIT) to TestFlight." >> "$GITHUB_STEP_SUMMARY"
+          tooling/ci/upload-testflight.sh build/Tollgate.xcarchive
+          {
+            echo "### Uploaded to App Store Connect"
+            echo ""
+            echo "Build **$BUILD_NUMBER** ($BUILD_COMMIT). Apple processes a new build for roughly 5 to 15"
+            echo "minutes before it appears in TestFlight."
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Remove signing keychain
         if: always() && env.SIGNING_KEYCHAIN != ''
