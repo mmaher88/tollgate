@@ -35,6 +35,9 @@ targets:
         CFBundleDisplayName: Tollgate
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        # The owner's export compliance declaration. With it a TestFlight build does not wait
+        # as "Missing Compliance" for the question to be answered in App Store Connect.
+        ITSAppUsesNonExemptEncryption: false
         TollgateBuildCommit: $(TOLLGATE_BUILD_COMMIT)
         UILaunchScreen: {}
         UIApplicationSceneManifest:

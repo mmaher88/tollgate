@@ -136,9 +136,9 @@ Things to know:
   therefore needs those secrets too.
 - Builds are marked for internal testing only: they do not go through review and cannot be
   released publicly. Internal testers are members of the App Store Connect team.
-- Each build waits in App Store Connect as "Missing Compliance" until its encryption
-  question is answered, because `ios/project.yml` does not set
-  `ITSAppUsesNonExemptEncryption`.
+- `ios/project.yml` sets `ITSAppUsesNonExemptEncryption` to false, the owner's export
+  compliance declaration, so a build does not wait in App Store Connect as "Missing
+  Compliance" for the encryption question.
 - A TestFlight build stops working 90 days after its upload.
 
 ## License
