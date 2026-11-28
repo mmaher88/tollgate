@@ -51,7 +51,7 @@ final class ListUpdater: ObservableObject {
     /// type), so a view that keeps a copy of the settings can load them again.
     @Published private(set) var settingsRevision = 0
 
-    private let log = Logger(subsystem: "dev.tollgate.app", category: "lists")
+    private let log = AppLog(subsystem: "dev.tollgate.app", category: "lists")
     private static let lastUpdatedKey = "lists.lastUpdated"
     private static let lastAttemptKey = "lists.lastAttempt"
     private static let lastAttemptPartialKey = "lists.lastAttemptPartial"

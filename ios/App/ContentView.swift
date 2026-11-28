@@ -305,6 +305,7 @@ struct ContentView: View {
                 heartbeat = TunnelHeartbeat.read()
                 Task { await tunnel.refreshStats() }
             }
+            NavigationLink("Report a problem") { ReportView() }
         }
     }
 }

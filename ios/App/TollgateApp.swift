@@ -70,6 +70,11 @@ struct TollgateApp: App {
 
     init() {
         setLogger(logger: OSLogCoreLogger(subsystem: "dev.tollgate.core"), maxLevel: .info)
+        // Says in the log file, which a problem report sends, where a run of the app begins.
+        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?"
+        let commit = Bundle.main.infoDictionary?["TollgateBuildCommit"] as? String ?? "?"
+        AppLog(subsystem: "dev.tollgate.app", category: "app")
+            .info("launched, build \(build, privacy: .public) (\(commit, privacy: .public))")
     }
 
     var body: some Scene {

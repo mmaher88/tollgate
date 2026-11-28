@@ -47,6 +47,8 @@ targets:
         BGTaskSchedulerPermittedIdentifiers:
           - dev.tollgate.lists-refresh
         TollgateAppGroup: ${TOLLGATE_APP_GROUP}
+        # Where "Report a problem" files its issues.
+        TollgateRepository: ${TOLLGATE_REPO}
     entitlements:
       path: App/Tollgate.entitlements
       properties:

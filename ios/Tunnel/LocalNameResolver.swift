@@ -18,7 +18,7 @@ final class LocalNameResolver: LocalResolver, @unchecked Sendable {
     static let timeout: TimeInterval = 2
     private static let anyType: UInt16 = 255
 
-    private let log = Logger(subsystem: "dev.tollgate.tunnel", category: "local-dns")
+    private let log = AppLog(subsystem: "dev.tollgate.tunnel", category: "local-dns")
     private let queue = DispatchQueue(label: "dev.tollgate.tunnel.local-dns")
     private let monitor = NWPathMonitor(prohibitedInterfaceTypes: [.other])
     private let engineState: OSAllocatedUnfairLock<Engine?>

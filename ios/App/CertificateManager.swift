@@ -18,7 +18,7 @@ final class CertificateManager: ObservableObject {
 
     private var server: ProfileServer?
     private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
-    private let log = Logger(subsystem: "dev.tollgate.app", category: "certificate")
+    private let log = AppLog(subsystem: "dev.tollgate.app", category: "certificate")
 
     /// Creates the CA on first use (idempotent) and checks trust.
     func prepare() async {

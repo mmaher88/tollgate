@@ -10,7 +10,7 @@ import os
 /// is active, the system proxy settings point proxy-aware clients at the core's local proxy,
 /// which filters requests and passes pinned and Apple hosts through untouched.
 final class PacketTunnelProvider: NEPacketTunnelProvider {
-    private let log = Logger(subsystem: "dev.tollgate.tunnel", category: "provider")
+    private let log = AppLog(subsystem: "dev.tollgate.tunnel", category: "provider")
     /// Shown as "Tunnel started" in the app, from the heartbeat and from each stats reply.
     private let startedAt = Date()
     /// Read from the packet-flow callback queue and written from the provider queue. The
@@ -25,6 +25,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
 
     override func startTunnel(options: [String: NSObject]?, completionHandler: @escaping (Error?) -> Void) {
         setLogger(logger: OSLogCoreLogger(subsystem: "dev.tollgate.core"), maxLevel: .info)
+        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?"
+        log.info("startTunnel, build \(build, privacy: .public)")
 
         guard let directory = AppGroup.coreDirectory else {
             log.error("App Group container unavailable")
@@ -241,7 +243,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     /// still pending after stopTunnel keeps neither the stopped engine (with its lists) nor
     /// the flow alive, and ends the loop when it completes.
     private static func readPackets(engineState: OSAllocatedUnfairLock<Engine?>,
-                                    flow: NEPacketTunnelFlow, log: Logger) {
+                                    flow: NEPacketTunnelFlow, log: AppLog) {
         flow.readPackets { [weak flow] packets, _ in
             // Copy the engine out and call it outside the lock: takeAndStopEngine takes the
             // same lock on the provider queue.
