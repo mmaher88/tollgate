@@ -3,8 +3,8 @@
     {
       "value": {
         "linear-gradient": [
-          "srgb:0.07059,0.70980,0.69020,1.00000",
-          "srgb:0.04314,0.23922,0.56863,1.00000"
+          "srgb:0.07059,0.73725,0.79608,1.00000",
+          "srgb:0.03922,0.23529,0.58824,1.00000"
         ],
         "orientation": {
           "start": {
@@ -22,8 +22,8 @@
       "appearance": "dark",
       "value": {
         "linear-gradient": [
-          "srgb:0.03922,0.23137,0.25098,1.00000",
-          "srgb:0.00784,0.02745,0.05098,1.00000"
+          "srgb:0.03922,0.29020,0.36863,1.00000",
+          "srgb:0.00784,0.04706,0.10980,1.00000"
         ],
         "orientation": {
           "start": {
@@ -40,25 +40,12 @@
   ],
   "groups": [
     {
-      "name": "Gate",
+      "name": "Core",
       "layers": [
         {
-          "name": "gate",
-          "image-name": "gate.svg",
+          "name": "core",
+          "image-name": "core.svg",
           "glass": true,
-          "opacity-specializations": [
-            {
-              "value": 0.72
-            },
-            {
-              "appearance": "dark",
-              "value": 0.6
-            },
-            {
-              "appearance": "tinted",
-              "value": 0.5
-            }
-          ],
           "position": {
             "scale": 1,
             "translation-in-points": [
@@ -70,35 +57,22 @@
       ],
       "lighting": "individual",
       "shadow": {
-        "kind": "neutral",
+        "kind": "layer-color",
         "opacity": 0.5
       },
       "specular": true,
       "translucency": {
-        "enabled": true,
-        "value": 0.5
+        "enabled": false,
+        "value": 0.0
       }
     },
     {
-      "name": "Clean lane",
+      "name": "Middle",
       "layers": [
         {
-          "name": "clean lane",
-          "image-name": "clean-lane.svg",
+          "name": "middle",
+          "image-name": "middle.svg",
           "glass": true,
-          "opacity-specializations": [
-            {
-              "value": 1.0
-            },
-            {
-              "appearance": "dark",
-              "value": 1.0
-            },
-            {
-              "appearance": "tinted",
-              "value": 1.0
-            }
-          ],
           "position": {
             "scale": 1,
             "translation-in-points": [
@@ -116,29 +90,21 @@
       "specular": true,
       "translucency": {
         "enabled": true,
-        "value": 0.2
+        "value": 0.7
+      },
+      "refractivity": {
+        "enabled": true,
+        "strength": 0.6,
+        "depth": 0.5
       }
     },
     {
-      "name": "Junk lanes",
+      "name": "Outer",
       "layers": [
         {
-          "name": "junk lanes",
-          "image-name": "junk-lanes.svg",
+          "name": "outer",
+          "image-name": "outer.svg",
           "glass": true,
-          "opacity-specializations": [
-            {
-              "value": 1.0
-            },
-            {
-              "appearance": "dark",
-              "value": 1.0
-            },
-            {
-              "appearance": "tinted",
-              "value": 0.55
-            }
-          ],
           "position": {
             "scale": 1,
             "translation-in-points": [
@@ -156,7 +122,39 @@
       "specular": true,
       "translucency": {
         "enabled": true,
-        "value": 0.2
+        "value": 0.9
+      },
+      "refractivity": {
+        "enabled": true,
+        "strength": 0.6,
+        "depth": 0.5
+      }
+    },
+    {
+      "name": "Glow",
+      "layers": [
+        {
+          "name": "glow",
+          "image-name": "glow.svg",
+          "glass": false,
+          "position": {
+            "scale": 1,
+            "translation-in-points": [
+              0,
+              0
+            ]
+          }
+        }
+      ],
+      "lighting": "individual",
+      "shadow": {
+        "kind": "none",
+        "opacity": 0
+      },
+      "specular": false,
+      "translucency": {
+        "enabled": false,
+        "value": 0.0
       }
     }
   ],
