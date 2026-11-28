@@ -5,6 +5,11 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      testflight:
+        description: Also upload this build to TestFlight
+        type: boolean
+        default: false
 
 concurrency:
   group: ios-${{ github.ref }}
@@ -31,6 +36,20 @@ jobs:
         run: |
           echo "BUILD_NUMBER=${{ github.run_number }}" >> "$GITHUB_ENV"
           echo "BUILD_COMMIT=${SHA:0:7}" >> "$GITHUB_ENV"
+
+      # A push to main, and a manual run that asks for it, also go to TestFlight. Checked
+      # before the build, so that a manual run with a missing or mistyped secret fails within
+      # seconds. Until the secrets exist (README, TestFlight) a push to main skips the upload.
+      - name: Check TestFlight secrets
+        id: testflight
+        if: github.event_name == 'push' || inputs.testflight
+        env:
+          ASKED: ${{ inputs.testflight == true }}
+          DEV_CERT_P12_BASE64: ${{ secrets.DEV_CERT_P12_BASE64 }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+        run: tooling/ci/check-testflight-secrets.sh
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -103,6 +122,24 @@ jobs:
           path: build/export/*.ipa
           retention-days: 14
           if-no-files-found: error
+
+      # The same archive, signed again for distribution with a certificate Apple manages. It
+      # comes last so that a refused upload still leaves the development .ipa above.
+      - name: Upload to TestFlight
+        if: steps.testflight.outputs.upload == 'true'
+        env:
+          TEAM_ID: ${{ vars.TEAM_ID }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+        run: |
+          tooling/ci/upload-testflight.sh build/Tollgate.xcarchive
+          {
+            echo "### Uploaded to App Store Connect"
+            echo ""
+            echo "Build **$BUILD_NUMBER** ($BUILD_COMMIT). Apple processes a new build for roughly 5 to 15"
+            echo "minutes before it appears in TestFlight."
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Remove signing keychain
         if: always() && env.SIGNING_KEYCHAIN != ''
