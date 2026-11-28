@@ -348,6 +348,134 @@ fn fixture(request: &Request<Incoming>) -> Response<OriginBody> {
     response.body(full(page)).unwrap()
 }
 
+/// `/scriptlets`: a page for a real browser (see `tests/browser.rs`) whose scripts do what
+/// each scriptlet is there to stop or change, and record in `window.results` whether
+/// the scriptlet did its work (`true` for each); `window.done` is set at the end. The
+/// rules it goes with are `SCRIPTLET_RULES` there.
+fn scriptlets(_: &Request<Incoming>) -> Response<OriginBody> {
+    const PAGE: &str = r#"<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Tollgate scriptlets</title>
+</head>
+<body>
+<div id="swept" data-tg-remove="1" class="tg-remove-class keep">swept</div>
+<script>window.tgRemoved = 'ran'; /* tgRemoveMe */</script>
+<script>window.tgReplaced = 'tgReplaceFrom';</script>
+<script>
+  window.results = {};
+  window.tg = { flag: false, nested: {} };
+  window.tgText = 'text';
+</script>
+<script>window.reachedRead = 'before'; window.tgAds; window.reachedRead = 'after';</script>
+<script>window.reachedWrite = 'before'; window.tgWrite = 1; window.reachedWrite = 'after';</script>
+<script>/* tgNeedle */ window.reachedNeedle = 'before'; document.createElement('div'); window.reachedNeedle = 'after';</script>
+<script>window.reachedOther = 'before'; document.createElement('div'); window.reachedOther = 'after';</script>
+<script>
+  window.reachedStack = 'before';
+  function tgStackFn() { return window.tgStackProp; }
+  tgStackFn();
+  window.reachedStack = 'after';
+</script>
+<script>window.tgStackOther = (function () { window.tgStackProp; return 'fine'; })();</script>
+<script>
+(async () => {
+  const r = window.results;
+  const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+  try {
+    r['set-constant'] = window.tg.flag === true;
+    r['set-constant by its alias, a function'] = typeof window.tgNoop === 'function' && window.tgNoop() === undefined;
+    r['set-constant leaves a value of another kind'] = window.tgText === 'text';
+    window.tg.nested.later = { deep: 1 };
+    r['set-constant on an object made later'] = window.tg.nested.later.deep === 7;
+    r['trusted-set-constant'] = !!window.tgJson && window.tgJson.a === 1;
+    r['abort-on-property-read'] = window.reachedRead === 'before';
+    r['abort-on-property-write'] = window.reachedWrite === 'before';
+    r['abort-current-script'] = window.reachedNeedle === 'before' && window.reachedOther === 'after';
+    r['abort-on-stack-trace'] = window.reachedStack === 'before' && window.tgStackOther === 'fine';
+    r['remove-node-text'] = window.tgRemoved === undefined;
+    r['replace-node-text'] = window.tgReplaced === 'tgReplaceTo';
+
+    setTimeout(function () { window.tgTimeoutRan = 'tgTimeoutNeedle'; }, 10);
+    setTimeout(function () { window.tgOtherTimeoutRan = true; }, 10);
+    const interval = setInterval(function () { window.tgIntervalRan = 'tgIntervalNeedle'; }, 10);
+    setTimeout(function () { window.tgBoosted = 'tgBoostNeedle'; }, 5000);
+
+    r['no-window-open-if'] = window.open('https://popup.example/ad') === null;
+
+    window.addEventListener('tgevent', function () { window.tgListened = 'tgListenerNeedle'; });
+    window.addEventListener('tgevent', function () { window.tgOtherListened = true; });
+    window.dispatchEvent(new Event('tgevent'));
+    r['addEventListener-defuser'] = window.tgListened === undefined && window.tgOtherListened === true;
+
+    eval("window.tgEval1 = 'tgEvalNeedle'");
+    eval('window.tgEval2 = 2');
+    r['noeval-if'] = window.tgEval1 === undefined && window.tgEval2 === 2;
+
+    const blocked = await fetch('/tgblocked.json').then((response) => response.json());
+    const passed = await fetch('/echo', { method: 'POST', body: 'x' }).then((response) => response.text());
+    r['no-fetch-if'] = JSON.stringify(blocked) === '{}' && passed.startsWith('len=1 ');
+
+    const xhr = (url) => new Promise((done) => {
+      const request = new XMLHttpRequest();
+      request.open('GET', url);
+      request.onload = () => done(request.status + ':' + request.responseText);
+      request.onerror = () => done('error');
+      request.send();
+    });
+    r['no-xhr-if'] = (await xhr('/tgxhr')) === '200:' && (await xhr('/anything')).startsWith('200:GET /anything');
+
+    const parsed = JSON.parse('{"tgAds":1,"keep":2,"tgNested":{"ads":1,"x":2},"tgList":[{"ad":1,"id":1},{"id":2}]}');
+    r['json-prune'] = JSON.stringify(parsed) === '{"keep":2,"tgNested":{"x":2},"tgList":[{"id":1},{"id":2}]}';
+
+    const cookies = document.cookie;
+    r['set-cookie'] = /(^|; )tgConsent=accepted(;|$)/.test(cookies) && !cookies.includes('tgRefused');
+    r['trusted-set-cookie'] = cookies.includes('tgTrusted=any%20text!');
+    r['remove-cookie'] = !cookies.includes('tgRemoveCookie');
+    r['set-local-storage-item'] = localStorage.getItem('tgLocal') === 'true';
+    r['trusted-set-local-storage-item'] = /^\d{13}$/.test(localStorage.getItem('tgLocalTime'));
+    r['set-session-storage-item'] = sessionStorage.getItem('tgSession') === '{}';
+
+    r['nowebrtc'] = typeof RTCPeerConnection === 'function' && !('iceConnectionState' in new RTCPeerConnection());
+
+    const clicks = [];
+    const button = (id) => {
+      const element = document.createElement('button');
+      element.id = id;
+      element.onclick = () => clicks.push(id);
+      document.body.appendChild(element);
+    };
+    // The second one is there first: the clicks still come in the order of the rule.
+    setTimeout(() => button('tg-second'), 200);
+    setTimeout(() => button('tg-first'), 400);
+    await wait(1200);
+    clearInterval(interval);
+    r['trusted-click-element'] = clicks.join(',') === 'tg-first,tg-second';
+    r['no-setTimeout-if'] = window.tgTimeoutRan === undefined && window.tgOtherTimeoutRan === true;
+    r['no-setInterval-if'] = window.tgIntervalRan === undefined;
+    r['nano-setTimeout-booster'] = window.tgBoosted === 'tgBoostNeedle';
+
+    const swept = document.getElementById('swept');
+    r['remove-attr'] = !swept.hasAttribute('data-tg-remove');
+    r['remove-class'] = !swept.classList.contains('tg-remove-class') && swept.classList.contains('keep');
+    r['no names left on the page'] = !Object.getOwnPropertyNames(window).some((name) => name.startsWith('tollgate'));
+  } catch (error) {
+    r['the checks ran to their end'] = String(error);
+  }
+  window.done = true;
+})();
+</script>
+</body>
+</html>
+"#;
+    Response::builder()
+        .header("content-type", "text/html; charset=utf-8")
+        .header("set-cookie", "tgRemoveCookie=1; Path=/")
+        .body(full(PAGE))
+        .unwrap()
+}
+
 /// Decrements `live` when a connection ends.
 pub struct Live(Arc<Counters>);
 
@@ -367,8 +495,8 @@ impl Drop for Live {
 }
 
 /// Answers `/echo` with [`echo`], `/big` with [`big`], `/headers` with [`headers`], `/drip`
-/// with [`drip`], `/html` with [`page`], `/fixture` with [`fixture`], and
-/// every other request with a line
+/// with [`drip`], `/html` with [`page`], `/fixture` with [`fixture`],
+/// `/scriptlets` with [`scriptlets`], and every other request with a line
 /// describing it: `GET /path?q authority=host:port version=HTTP/1.1 conn=1 cookie=a=1|b=2`.
 /// `?delay=<ms>` waits before answering.
 async fn handle(
@@ -384,6 +512,7 @@ async fn handle(
         "/drip" => return Ok(drip(&request)),
         "/html" => return Ok(page(&request)),
         "/fixture" => return Ok(fixture(&request)),
+        "/scriptlets" => return Ok(scriptlets(&request)),
         _ => {}
     }
     if let Some(ms) = request

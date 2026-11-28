@@ -1,0 +1,15 @@
+function tollgateFiller(kind) {
+  // The text of a made-up response: nothing, {} for emptyObj, [] for emptyArr, true,
+  // false, or for length:a-b that many characters.
+  if (kind === 'emptyObj') return '{}';
+  if (kind === 'emptyArr') return '[]';
+  if (kind === 'true' || kind === 'false') return kind;
+  const length = /^length:(\d+)(?:-(\d+))?$/.exec(kind || '');
+  if (!length) return '';
+  const low = Math.min(Number(length[1]), 500000);
+  const high = Math.min(length[2] === undefined ? low : Number(length[2]), 500000);
+  const count = low + Math.floor(Math.random() * (Math.max(high, low) - low + 1));
+  let text = '';
+  while (text.length < count) text += Math.random().toString(36).slice(2) + ' ';
+  return text.slice(0, count);
+}

@@ -1,12 +1,14 @@
-// Loads the fixture of core/crates/mitm/tests/browser.rs in Chromium through the proxy,
-// once without a Content-Security-Policy and once with each of the fixture's, and checks
-// what a browser alone can show: which elements end up hidden, that the page's own script
-// still runs, and that the policy refused nothing. Run by browser-check.sh.
+// Loads the pages of core/crates/mitm/tests/browser.rs in Chromium through the proxy and
+// checks what a browser alone can show. The fixture page, once without a
+// Content-Security-Policy and once with each of the fixture's: which elements end up
+// hidden, that the page's own script still runs, and that the policy refused nothing. The
+// scriptlets page: that each scriptlet did its work, as the page's own scripts record it.
+// Run by browser-check.sh.
 //
-//   node browser-check.js <proxy address> <page URL>
+//   node browser-check.js <proxy address> <page URL> <scriptlets URL>
 const { chromium } = require('playwright');
 
-const [proxy, page] = process.argv.slice(2);
+const [proxy, page, scriptlets] = process.argv.slice(2);
 // The ids of the fixture's elements, and whether each is hidden in the end.
 const EXPECTED = {
   site: true,
@@ -78,6 +80,29 @@ const CASES = [
     failed ||= problems.length > 0;
     await context.close();
   }
+
+  const context = await browser.newContext();
+  const tab = await context.newPage();
+  const errors = [];
+  tab.on('pageerror', (error) => errors.push(error.message));
+  await tab.goto(scriptlets);
+  await tab.waitForFunction(() => window.done === true, null, { timeout: 15000 }).catch(() => {});
+  const results = (await tab.evaluate(() => window.results)) || {};
+  if (!Object.keys(results).length) {
+    console.log('FAIL scriptlets: the page recorded nothing');
+    failed = true;
+  }
+  for (const [name, result] of Object.entries(results)) {
+    console.log(`${result === true ? 'ok  ' : 'FAIL'} scriptlet: ${name}${result === true ? '' : ` (${result})`}`);
+    failed ||= result !== true;
+  }
+  // A stopped script is the scriptlets' doing; anything else the page threw is not.
+  const unexpected = errors.filter((message) => !message.includes('tollgate-'));
+  if (unexpected.length) {
+    console.log(`FAIL scriptlets: the page threw ${unexpected.join('; ')}`);
+    failed = true;
+  }
+  await context.close();
   await browser.close();
   process.exit(failed ? 1 : 0);
 })();

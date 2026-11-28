@@ -1,0 +1,28 @@
+function tollgateWatch(chain, accessed) {
+  // Calls accessed() whenever the page reads or writes the property a chain names, and
+  // otherwise leaves the property working as it did.
+  tollgateOnOwner(chain, (owner, name) => {
+    let holder = owner;
+    let descriptor = Object.getOwnPropertyDescriptor(holder, name);
+    while (!descriptor && (holder = Object.getPrototypeOf(holder))) {
+      descriptor = Object.getOwnPropertyDescriptor(holder, name);
+    }
+    if (descriptor && holder === owner && !descriptor.configurable) return;
+    const getter = descriptor && descriptor.get;
+    const setter = descriptor && descriptor.set;
+    let value = descriptor && 'value' in descriptor ? descriptor.value : undefined;
+    Object.defineProperty(owner, name, {
+      configurable: true,
+      enumerable: descriptor ? descriptor.enumerable : true,
+      get() {
+        accessed();
+        return getter ? getter.call(this) : value;
+      },
+      set(assigned) {
+        accessed();
+        if (setter) setter.call(this, assigned);
+        else value = assigned;
+      },
+    });
+  });
+}

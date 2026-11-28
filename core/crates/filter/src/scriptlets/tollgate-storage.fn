@@ -1,0 +1,32 @@
+function tollgateStorage(kind, key, value, trusted) {
+  // Writes one item into localStorage or sessionStorage, or with the value $remove$,
+  // removes the items whose key matches.
+  if (key === undefined || key === '' || value === undefined) return;
+  let storage;
+  try {
+    storage = window[kind];
+  } catch (e) {
+    return;
+  }
+  if (!storage) return;
+  try {
+    if (value === '$remove$') {
+      const keys = tollgatePattern(key);
+      const exact = !/^\/.+\/[a-z]*$/.test(key);
+      for (const existing of Object.keys(storage)) {
+        if (exact ? existing === key : keys.test(existing)) storage.removeItem(existing);
+      }
+      return;
+    }
+    let written;
+    if (trusted) {
+      written = tollgateMoment(value);
+    } else {
+      const named = { emptyObj: '{}', emptyArr: '[]', emptyStr: '' };
+      if (Object.prototype.hasOwnProperty.call(named, value)) written = named[value];
+      else if (['undefined', 'null', '{}', '[]', '""', ''].includes(value) || tollgatePlainValue(value)) written = value;
+      else return;
+    }
+    storage.setItem(key, written);
+  } catch (e) {}
+}

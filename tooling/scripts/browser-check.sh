@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Checks cosmetic filtering in a real browser: starts the proxy and the fixture page of
-# core/crates/mitm/tests/browser.rs and loads the page in Chromium through the proxy
+# Checks cosmetic filtering in a real browser: starts the proxy and the pages of
+# core/crates/mitm/tests/browser.rs and loads them in Chromium through the proxy
 # (see browser-check.js). Needs Node.js with Playwright and its Chromium.
 set -euo pipefail
 
@@ -32,5 +32,7 @@ if [ -z "$line" ]; then
 fi
 proxy="${line#proxy=}"
 proxy="${proxy%% *}"
-page="${line##*page=}"
-node "$root/tooling/scripts/browser-check.js" "$proxy" "$page"
+page="${line#* page=}"
+page="${page%% *}"
+scriptlets="${line##*scriptlets=}"
+node "$root/tooling/scripts/browser-check.js" "$proxy" "$page" "$scriptlets"

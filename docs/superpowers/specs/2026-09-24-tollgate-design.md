@@ -26,8 +26,9 @@ decision below.
 
 ## Non-goals (for now)
 
-- Scriptlets and procedural cosmetic rules. (Element hiding was added on 2026-11-28; see
-  "Cosmetic filtering, stage 1" at the end.)
+- Procedural cosmetic rules (`:has-text()`, `:style()` and the like). (Element hiding and
+  scriptlets were added on 2026-11-28; see "Cosmetic filtering, stage 1" and "stage 2" at
+  the end.)
 - YouTube app ads (served in the same streams as the video; unreliable even with MITM).
 - App Store distribution. (TestFlight for the owner's own testers was added on 2026-11-28;
   see the README.)
@@ -1230,3 +1231,67 @@ with earlier sections, this section wins.
   policy and with five kinds of policy as a header and two as `<meta>`, and checks which
   elements end up hidden, that the page's own script still runs and that the policy
   refused nothing. Safari is checked on the device.
+
+## Cosmetic filtering, stage 2: scriptlets (2026-11-28)
+
+Hiding does not get rid of a notice that locks the page until it is answered, and it
+does nothing about a script that refuses to show the page to an ad blocker. Lists handle
+both with scriptlet rules, `site.example##+js(name, arguments)`: a named piece of
+JavaScript that runs on the page before the page's own scripts. Stage 2 runs them.
+Where this section disagrees with earlier sections, this section wins.
+
+- **The scriptlets are Tollgate's own** (`core/crates/filter/src/scriptlets/`, MIT like
+  the rest). The names, aliases and arguments are uBlock Origin's, since those are what
+  the lists are written for; its code is GPLv3 and is not used, and nobody publishes a
+  bundle of it that could be downloaded like a list. 32 scriptlets, each one function in
+  a `.js` file, with the functions they share in `.fn` files:
+  - answering a notice: `set-cookie`, `set-cookie-reload`, `trusted-set-cookie`,
+    `trusted-set-cookie-reload`, `remove-cookie`, `set-local-storage-item`,
+    `set-session-storage-item`, their `trusted-` forms, `trusted-click-element`;
+  - properties: `set-constant`, `trusted-set-constant`, `abort-on-property-read`,
+    `abort-on-property-write`, `abort-current-script`, `abort-on-stack-trace`;
+  - timers, windows, listeners, eval: `no-setTimeout-if`, `no-setInterval-if`,
+    `nano-setTimeout-booster`, `nano-setInterval-booster`, `no-window-open-if`,
+    `addEventListener-defuser`, `noeval-if`, `noeval`, `nowebrtc`;
+  - requests: `no-fetch-if`, `no-xhr-if`, `json-prune`;
+  - the page's elements and text: `remove-attr`, `remove-class`, `remove-node-text`,
+    `replace-node-text`.
+
+  Of the scriptlet rules in the lists of 2026-11-28 these cover 2,164 of 2,165 in uBlock
+  filters – Cookie Notices, 9,149 of 9,656 in uBlock filters and 94 of 95 in AdGuard
+  Mobile Ads. A rule for a scriptlet Tollgate does not have does nothing.
+- **Trust.** The `trusted-` scriptlets act for the visitor with values the list chooses:
+  any cookie, any stored item, a click on any element. As in uBlock Origin, only a
+  trusted list can use them: `EngineList::trusted` in the filter crate, `ListInput.trusted`
+  over FFI. The built-in uBlock list and My rules are trusted; a list added by address
+  never is, and its `trusted-` rules do nothing. Trust is a permission bit that the engine
+  keeps with each rule, so it survives `engine.dat`.
+- **The engine.** The scriptlets are given to adblock as resources each time an engine
+  is made or loaded (they are not part of `engine.dat`). `PageCosmetics::script` is what
+  a page runs: each function its rules need once, then one call for each rule inside
+  `try`, all wrapped in a function in strict mode so that no name is left on the page.
+  `#@#+js(name)` takes a scriptlet off a site, `#@#+js()` all of them.
+- **Directives.** A list's `!#if`, `!#else` and `!#endif` are now read
+  (`crate::preprocess`), where the engine used to take the rules of every branch, those
+  written for another browser included. Tollgate answers as uBlock Origin on a mobile
+  browser: `ext_ublock` and `env_mobile` hold and nothing else does, so of
+  `!#if cap_html_filtering` ... `!#else` ... it takes the scriptlet in the second
+  branch.
+- **The proxy.** A page whose rules give it a script gets one more element, first in
+  the head: `<script src="/.tollgate/1/scriptlets.js">`, with the nonce and without
+  `async`, so that it runs before anything after it in the page. The proxy serves the
+  script for the page named by the referrer, `no-store`. A page without scriptlet rules
+  gets no such element, since it would hold the page's scripts back for nothing. The
+  Content-Security-Policy is widened as in stage 1; the element is one more script
+  element.
+- **A second cookie list.** uBlock filters – Cookie Notices joins the built-in lists,
+  trusted: 0.3 MiB more in `engine.dat` (7.7 MiB with every built-in list). It is what
+  answers the notices that hiding cannot remove. Its rules choose the answer: a consent
+  cookie that says no where the site takes one, a click on "reject" where there is such
+  a button, and "accept" where a site offers nothing else (the Guardian's notice is one
+  of those).
+- **Settings.** "Hide page elements" switches scriptlets off together with hiding.
+- **Checked in a browser.** `tooling/scripts/browser-check.sh` also loads a page whose
+  own scripts do what each scriptlet is there to stop or change (31 checks, among them
+  that an inline script emptied by `remove-node-text` does not run and that
+  `trusted-click-element` clicks in the order of its rule) and reads the results.

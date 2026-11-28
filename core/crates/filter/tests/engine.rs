@@ -1,7 +1,7 @@
 use std::io::Write;
 
 use tollgate_filter::{
-    FilterEngine, FilterError, ListFormat, ListSource, REGEX_CLEANUP_INTERVAL,
+    EngineList, FilterEngine, FilterError, ListFormat, ListSource, REGEX_CLEANUP_INTERVAL,
     REGEX_DISCARD_UNUSED, Verdict, rule_counts,
 };
 
@@ -323,6 +323,124 @@ fn cosmetic_rules_survive_engine_dat() {
         loaded.generic_selectors(&strings(&["ad-banner"]), &[], &none),
         [".ad-banner"]
     );
+}
+
+const SCRIPTLETS: &str = "\
+example.com##+js(set-constant, ads.enabled, false)
+example.com##+js(aopr, adsBlocked)
+example.com##+js(trusted-click-element, button[title=\"Reject all\"], , 500)
+example.com##+js(no-such-scriptlet, x)
+other.example##+js(nowebrtc)
+";
+
+fn trusted(rules: &str) -> FilterEngine {
+    let list = EngineList {
+        source: adblock(rules),
+        trusted: true,
+    };
+    FilterEngine::from_engine_lists(&[list], false)
+}
+
+#[test]
+fn a_page_gets_the_script_of_its_scriptlet_rules() {
+    let script = engine(SCRIPTLETS)
+        .page_cosmetics("https://www.example.com/article")
+        .script;
+    // One function, with the functions it calls, for each scriptlet the page's rules name
+    // (by its name or an alias), and one call for each rule.
+    for part in [
+        "function tollgateSetConstant(",
+        "function tollgateConstant(",
+        "function tollgateOnOwner(",
+        "function tollgateAbortOnPropertyRead(",
+        "function tollgateAbort(",
+        "tollgateSetConstant(\"ads.enabled\", \"false\")",
+        "tollgateAbortOnPropertyRead(\"adsBlocked\")",
+    ] {
+        assert_eq!(script.matches(part).count(), 1, "{part}\n{script}");
+    }
+    // Wrapped, so that it leaves no names on the page.
+    assert!(script.starts_with("(function () {\n'use strict';\n"));
+    assert!(script.ends_with("})();\n"));
+    // Not another site's, not one the engine does not have, and no function unasked for.
+    for part in ["tollgateNoWebRTC", "no-such-scriptlet", "tollgatePattern"] {
+        assert!(!script.contains(part), "{part}");
+    }
+}
+
+#[test]
+fn a_page_without_scriptlet_rules_gets_no_script() {
+    let e = engine(SCRIPTLETS);
+    assert_eq!(e.page_cosmetics("https://elsewhere.example/").script, "");
+    assert_eq!(e.page_cosmetics("not a url").script, "");
+    assert_eq!(
+        engine(COSMETIC)
+            .page_cosmetics("https://example.com/")
+            .script,
+        ""
+    );
+}
+
+#[test]
+fn only_a_trusted_list_can_use_the_scriptlets_that_act_for_the_visitor() {
+    let call = "tollgateTrustedClickElement(\"button[title=\\\"Reject all\\\"]\", \"\", \"500\")";
+    let page = "https://example.com/";
+    let script = trusted(SCRIPTLETS).page_cosmetics(page).script;
+    assert_eq!(script.matches(call).count(), 1, "{script}");
+    assert!(script.contains("function tollgateTrustedClickElement("));
+    // The same rules from another list: everything but that one.
+    let script = engine(SCRIPTLETS).page_cosmetics(page).script;
+    assert!(!script.contains("tollgateTrustedClickElement"), "{script}");
+    assert!(script.contains("tollgateSetConstant(\"ads.enabled\", \"false\")"));
+    // And a trusted list next to one that is not does not lend it its trust.
+    let lists = [
+        EngineList::from(adblock(SCRIPTLETS)),
+        EngineList {
+            source: adblock("example.com##+js(trusted-set-cookie, consent, no)\n"),
+            trusted: true,
+        },
+    ];
+    let script = FilterEngine::from_engine_lists(&lists, false)
+        .page_cosmetics(page)
+        .script;
+    assert!(script.contains("tollgateTrustedSetCookie(\"consent\", \"no\")"));
+    assert!(!script.contains("tollgateTrustedClickElement"), "{script}");
+}
+
+#[test]
+fn an_exception_takes_a_scriptlet_off_a_site() {
+    let rules = "\
+example.com,shop.example##+js(nowebrtc)
+example.com##+js(noeval)
+shop.example#@#+js(nowebrtc)
+news.example##+js(noeval)
+news.example#@#+js()
+";
+    let e = engine(rules);
+    let script = |page: &str| e.page_cosmetics(page).script;
+    assert!(script("https://example.com/").contains("tollgateNoWebRTC()"));
+    assert!(script("https://example.com/").contains("tollgateNoEval()"));
+    assert_eq!(script("https://shop.example/"), "");
+    // An exception without a name takes all of them off.
+    assert_eq!(script("https://news.example/"), "");
+}
+
+#[test]
+fn scriptlet_rules_survive_engine_dat_and_trust_with_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("engine.dat");
+    std::fs::write(&path, trusted(SCRIPTLETS).serialize()).unwrap();
+    let script = FilterEngine::load(&path)
+        .unwrap()
+        .page_cosmetics("https://example.com/")
+        .script;
+    for part in [
+        "function tollgateTrustedClickElement(",
+        "tollgateSetConstant(\"ads.enabled\", \"false\")",
+        "tollgateAbortOnPropertyRead(\"adsBlocked\")",
+    ] {
+        assert!(script.contains(part), "{part}\n{script}");
+    }
 }
 
 #[test]

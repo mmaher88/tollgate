@@ -32,7 +32,12 @@ other.tollgate.test##.other-site-ad
 www.tollgate.test#@#.excepted
 ###ad-banner
 @@||www.tollgate.test^*/plain$generichide
+scripts.tollgate.test##+js(set-constant, ads.enabled, false)
+scripts.tollgate.test##+js(trusted-click-element, #accept)
 ";
+
+/// A site with scriptlet rules.
+const SCRIPTS: &str = "scripts.tollgate.test";
 
 /// What a browser's navigation and its other requests say they are for.
 const NAVIGATION: (&str, &str) = ("sec-fetch-dest", "document");
@@ -81,18 +86,27 @@ impl Setup {
         format!("https://{NAME}:{}{path}", self.origin.port())
     }
 
-    async fn tls(&self, protocol: &[u8]) -> tokio_rustls::client::TlsStream<tokio::net::TcpStream> {
+    async fn tls(
+        &self,
+        name: &str,
+        protocol: &[u8],
+    ) -> tokio_rustls::client::TlsStream<tokio::net::TcpStream> {
         let target = format!("127.0.0.1:{}", self.origin.port());
         let tcp = connect(self.proxy.addr, &target).await;
-        tls(tcp, tls_config(&[&self.ca], &[protocol]), NAME)
+        tls(tcp, tls_config(&[&self.ca], &[protocol]), name)
             .await
             .unwrap()
     }
 
     /// An intercepted HTTP/2 connection to the origin.
     async fn client(&self) -> Client {
+        self.client_for(NAME).await
+    }
+
+    /// An intercepted HTTP/2 connection to the origin as the site `name`.
+    async fn client_for(&self, name: &str) -> Client {
         let (sender, conn) = http2::Builder::new(TokioExecutor::new())
-            .handshake(TokioIo::new(self.tls(b"h2").await))
+            .handshake(TokioIo::new(self.tls(name, b"h2").await))
             .await
             .unwrap();
         tokio::spawn(conn);
@@ -102,7 +116,7 @@ impl Setup {
     /// An intercepted HTTP/1.1 connection to the origin, whose requests need a path and a
     /// `Host` header instead of a URL.
     async fn http1(&self) -> Client {
-        let (sender, conn) = http1::handshake(TokioIo::new(self.tls(b"http/1.1").await))
+        let (sender, conn) = http1::handshake(TokioIo::new(self.tls(NAME, b"http/1.1").await))
             .await
             .unwrap();
         tokio::spawn(conn);
@@ -357,6 +371,54 @@ async fn the_proxy_serves_the_stylesheet_and_the_script_itself() {
     // None of it reached the server, and none of it counts as the page's traffic.
     assert_eq!(s.origin.requests(), 0);
     assert_eq!(s.proxy.stats().http_requests, 0);
+    s.proxy.stop().await;
+}
+
+#[tokio::test]
+async fn a_page_with_scriptlet_rules_gets_them_before_everything_else() {
+    let s = setup().await;
+    let mut client = s.client_for(SCRIPTS).await;
+    let url = |path: &str| format!("https://{SCRIPTS}:{}{path}", s.origin.port());
+    let reply = client
+        .get(&url("/html?gzip"), &[NAVIGATION, BROWSER_ENCODINGS])
+        .await;
+    // Their element is the first thing in the head, and not async.
+    let (_, rest) = reply.body.split_once("<head>").unwrap();
+    let first = "<script src=\"/.tollgate/1/scriptlets.js\" referrerpolicy=\"unsafe-url\" nonce=\"";
+    assert!(rest.starts_with(first), "{rest}");
+    let (element, rest) = rest.split_once("</script>").unwrap();
+    assert!(!element.contains("async"), "{element}");
+    assert!(rest.starts_with("<link rel=\"stylesheet\" href=\"/.tollgate/1/hide.css\""));
+
+    // The script is the page's, by the referrer: the functions and one call for each rule,
+    // without the rule only a trusted list may have.
+    let page = url("/html?gzip");
+    let reply = client
+        .get(&url("/.tollgate/1/scriptlets.js"), &[("referer", &page)])
+        .await;
+    assert_eq!(reply.status, StatusCode::OK);
+    assert_eq!(
+        reply.headers["content-type"],
+        "text/javascript; charset=utf-8"
+    );
+    assert_eq!(reply.headers["cache-control"], "no-store");
+    assert!(reply.body.starts_with("(function () {\n'use strict';\n"));
+    assert!(reply.body.contains("function tollgateSetConstant("));
+    assert!(
+        reply
+            .body
+            .contains("tollgateSetConstant(\"ads.enabled\", \"false\")")
+    );
+    assert!(!reply.body.contains("tollgateTrustedClickElement"));
+    assert_eq!(s.origin.requests(), 1);
+
+    // A site without such rules gets no element for them, and an empty script if a page
+    // from the browser's cache asks.
+    let mut client = s.client().await;
+    let reply = client.get(&s.url("/html"), &[NAVIGATION]).await;
+    assert!(!reply.body.contains("scriptlets.js"));
+    let reply = client.get(&s.url("/.tollgate/1/scriptlets.js"), &[]).await;
+    assert_eq!((reply.status, reply.body.as_str()), (StatusCode::OK, ""));
     s.proxy.stop().await;
 }
 

@@ -25,7 +25,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Blocking")
                 } footer: {
-                    Text("Lists update automatically about once a day. Hiding page elements removes what the lists name on a page, such as the space an ad left or a cookie notice, on sites loaded through HTTPS filtering.")
+                    Text("Lists update automatically about once a day. Hiding page elements removes what the lists name on a page, such as the space an ad left or a cookie notice, and answers the notices that have to be answered, on sites loaded through HTTPS filtering.")
                 }
 
                 Section {

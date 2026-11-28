@@ -9,8 +9,11 @@ use adblock::Engine;
 use adblock::lists::{FilterFormat, FilterSet, ParseOptions, ParsedLine, RuleTypes, parse_filter};
 use adblock::regex_manager::RegexManagerDiscardPolicy;
 use adblock::request::Request;
+use adblock::resources::PermissionMask;
 
-use crate::{FilterError, ListFormat, ListSource};
+use crate::preprocess::preprocess;
+use crate::scriptlets::{self, TRUSTED};
+use crate::{EngineList, FilterError, ListFormat, ListSource};
 
 /// How often the engine looks for compiled regexes to discard.
 pub const REGEX_CLEANUP_INTERVAL: Duration = Duration::from_secs(10);
@@ -40,6 +43,9 @@ pub struct PageCosmetics {
     /// then holds no generic rule, and [`FilterEngine::generic_selectors`] must not be
     /// asked.
     pub generic: bool,
+    /// JavaScript to run on the page before its own scripts, for its scriptlet rules
+    /// (`##+js(...)`); empty when it has none. See `crate::scriptlets`.
+    pub script: String,
 }
 
 /// Network rules and cosmetic rules. `Send + Sync`.
@@ -47,24 +53,37 @@ pub struct FilterEngine {
     engine: Engine,
 }
 
-fn parse_options(format: ListFormat) -> ParseOptions {
+fn parse_options(format: ListFormat, trusted: bool) -> ParseOptions {
     ParseOptions {
         format: match format {
             ListFormat::Adblock => FilterFormat::Standard,
             ListFormat::Hosts => FilterFormat::Hosts,
         },
         rule_types: RuleTypes::All,
-        ..ParseOptions::default()
+        permissions: if trusted {
+            TRUSTED
+        } else {
+            PermissionMask::default()
+        },
     }
 }
 
 impl FilterEngine {
-    /// Builds an engine from rule text. `debug` keeps each rule's text so
-    /// [`Verdict::Block`] can name it; it roughly doubles memory, so only the app uses it.
+    /// Builds an engine from rule text, without the rules a list holds for other blockers
+    /// (see `crate::preprocess`). `debug` keeps each rule's text so [`Verdict::Block`] can
+    /// name it; it roughly doubles memory, so only the app uses it.
     pub fn from_lists(lists: &[ListSource], debug: bool) -> FilterEngine {
+        let lists: Vec<EngineList> = lists.iter().copied().map(EngineList::from).collect();
+        FilterEngine::from_engine_lists(&lists, debug)
+    }
+
+    /// [`FilterEngine::from_lists`] with lists that may be trusted (see
+    /// [`EngineList::trusted`]).
+    pub fn from_engine_lists(lists: &[EngineList], debug: bool) -> FilterEngine {
         let mut set = FilterSet::new(debug);
         for list in lists {
-            set.add_filter_list(list.text.to_owned(), parse_options(list.format));
+            let options = parse_options(list.source.format, list.trusted);
+            set.add_filter_list(preprocess(list.source.text).into_owned(), options);
         }
         FilterEngine::wrap(Engine::new_with_filter_set(set))
     }
@@ -115,9 +134,9 @@ impl FilterEngine {
         }
     }
 
-    /// What to hide on the page at `url`, from the cosmetic rules (`##`, `#@#`). Rules that
-    /// need a script to apply (procedural ones, `:style()`, scriptlets) are not in it. A
-    /// URL the engine cannot parse gets nothing hidden and no generic rules.
+    /// What the cosmetic rules (`##`, `#@#`) say about the page at `url`: what to hide, and
+    /// the script of its scriptlet rules. Procedural rules and `:style()` are not in it. A
+    /// URL the engine cannot parse gets nothing hidden, no generic rules and no script.
     pub fn page_cosmetics(&self, url: &str) -> PageCosmetics {
         let url = lowercase_authority(url);
         if Request::new(&url, &url, "document", "GET").is_err() {
@@ -130,6 +149,7 @@ impl FilterEngine {
             hide,
             exceptions: resources.exceptions,
             generic: !resources.generichide,
+            script: scriptlets::wrapped(&resources.injected_script),
         }
     }
 
@@ -151,7 +171,10 @@ impl FilterEngine {
         selectors
     }
 
-    fn wrap(engine: Engine) -> FilterEngine {
+    /// The engine with the scriptlets, which are not part of `engine.dat`, and the regex
+    /// policy.
+    fn wrap(mut engine: Engine) -> FilterEngine {
+        engine.use_resources(scriptlets::resources());
         engine.set_regex_discard_policy(RegexManagerDiscardPolicy {
             cleanup_interval: REGEX_CLEANUP_INTERVAL,
             discard_unused_time: REGEX_DISCARD_UNUSED,
@@ -161,12 +184,12 @@ impl FilterEngine {
 }
 
 /// Number of network rules and of cosmetic rules adblock accepts from these lists
-/// (comments and unsupported rules are not counted).
+/// (comments, unsupported rules and rules for other blockers are not counted).
 pub fn rule_counts(lists: &[ListSource]) -> (u64, u64) {
     let (mut network, mut cosmetic) = (0, 0);
     for list in lists {
-        let options = parse_options(list.format);
-        for line in list.text.lines() {
+        let options = parse_options(list.format, false);
+        for line in preprocess(list.text).lines() {
             match parse_filter(line, false, options) {
                 Ok(ParsedLine::Network(_)) => network += 1,
                 Ok(ParsedLine::Cosmetic(_)) => cosmetic += 1,

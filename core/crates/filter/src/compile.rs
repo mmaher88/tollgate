@@ -6,7 +6,10 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::domain_set::hash_count;
-use crate::{DnsList, DomainRules, FilterEngine, FilterError, ListFormat, ListSource, rule_counts};
+use crate::{
+    DnsList, DomainRules, EngineList, FilterEngine, FilterError, ListFormat, ListSource,
+    rule_counts,
+};
 
 pub const ENGINE_FILE: &str = "engine.dat";
 pub const DOMAINS_FILE: &str = "domains.bin";
@@ -54,8 +57,10 @@ pub fn compile_split(
     dns_lists: &[ListSource],
     dir: &Path,
 ) -> Result<CompileReport, FilterError> {
+    let engine_lists: Vec<EngineList> =
+        engine_lists.iter().copied().map(EngineList::from).collect();
     let dns_lists: Vec<DnsList> = dns_lists.iter().copied().map(DnsList::from).collect();
-    compile_split_exempting(engine_lists, &dns_lists, dir)
+    compile_split_exempting(&engine_lists, &dns_lists, dir)
 }
 
 /// Builds ENGINE_FILE from `engine_lists` and DOMAINS_FILE from `dns_lists`, leaving out
@@ -66,7 +71,7 @@ pub fn compile_split(
 /// file in `dir`, flushed to disk and renamed over the old one, so a reader sees the old
 /// file or the new one, never a partial file.
 pub fn compile_split_exempting(
-    engine_lists: &[ListSource],
+    engine_lists: &[EngineList],
     dns_lists: &[DnsList],
     dir: &Path,
 ) -> Result<CompileReport, FilterError> {
@@ -74,8 +79,9 @@ pub fn compile_split_exempting(
         path: dir.to_path_buf(),
         source,
     })?;
-    let (network_rules, cosmetic_rules) = rule_counts(engine_lists);
-    let engine = FilterEngine::from_lists(engine_lists, false).serialize();
+    let sources: Vec<ListSource> = engine_lists.iter().map(|list| list.source).collect();
+    let (network_rules, cosmetic_rules) = rule_counts(&sources);
+    let engine = FilterEngine::from_engine_lists(engine_lists, false).serialize();
     let rules = DomainRules::parse_exempting(dns_lists);
     let domains = rules.encode();
     write_atomically(&dir.join(ENGINE_FILE), &engine)?;

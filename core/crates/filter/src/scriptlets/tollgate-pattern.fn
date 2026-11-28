@@ -1,0 +1,29 @@
+function tollgatePattern(raw, negatable) {
+  // What a rule's pattern matches: nothing given matches everything, /.../ is a regular
+  // expression, and anything else is looked for as written. Where `negatable`, a leading !
+  // turns the answer around.
+  let text = raw === undefined || raw === null ? '' : String(raw);
+  let wanted = true;
+  if (negatable && text.charAt(0) === '!') {
+    wanted = false;
+    text = text.slice(1);
+  }
+  let expression = null;
+  let broken = false;
+  const delimited = /^\/(.+)\/([a-z]*)$/.exec(text);
+  if (delimited) {
+    try {
+      expression = new RegExp(delimited[1], delimited[2].replace(/[gy]/g, ''));
+    } catch (e) {
+      broken = true;
+    }
+  }
+  return {
+    test(value) {
+      if (broken) return false;
+      const subject = typeof value === 'string' ? value : String(value);
+      const found = text === '' || (expression ? expression.test(subject) : subject.includes(text));
+      return found === wanted;
+    },
+  };
+}

@@ -3,7 +3,7 @@
 use std::path::Path;
 use std::sync::LazyLock;
 
-use tollgate_filter::{DnsList, Exemption, ListSource};
+use tollgate_filter::{DnsList, EngineList, Exemption, ListSource};
 use tollgate_policy::BundledGroup;
 
 use crate::error::{TollgateError, catch_panic};
@@ -87,6 +87,12 @@ pub struct ListInput {
     /// before it keep their meaning.
     #[uniffi(default = false)]
     pub exempt_sensitive_hosts: bool,
+    /// The list's rules may use the scriptlets that act for the visitor with values the
+    /// list chooses, such as setting any cookie or clicking an element (the `trusted-`
+    /// ones): for uBlock Origin's own lists and the owner's rules, not for a list added
+    /// from anywhere else. `Url` lists only. False when left out.
+    #[uniffi(default = false)]
+    pub trusted: bool,
 }
 
 /// What `compile_lists` wrote.
@@ -158,10 +164,22 @@ fn compile_in(sources: &[ListInput], dir: &Path) -> Result<CompileReport, Tollga
             ));
         }
     }
-    let url_lists: Vec<ListSource> = sources
+    if let Some(list) = sources
+        .iter()
+        .find(|l| l.trusted && l.target == ListTarget::Dns)
+    {
+        return Err(config(
+            list,
+            "is trusted with scriptlets, which only a request list has",
+        ));
+    }
+    let url_lists: Vec<EngineList> = sources
         .iter()
         .filter(|l| l.target == ListTarget::Url)
-        .map(source)
+        .map(|l| EngineList {
+            source: source(l),
+            trusted: l.trusted,
+        })
         .collect();
     let extras = extras_text();
     let dns_lists: Vec<DnsList> = sources

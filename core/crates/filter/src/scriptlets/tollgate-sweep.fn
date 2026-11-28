@@ -1,0 +1,27 @@
+function tollgateSweep(run, behavior, attributes) {
+  // Runs run() once the page's elements are there: at once for "asap", when the page has
+  // loaded for "complete". With "stay", again whenever elements are added or one of the
+  // attributes changes.
+  const flags = String(behavior || '').split(/\s+/);
+  let waiting = false;
+  const again = () => {
+    if (waiting) return;
+    waiting = true;
+    setTimeout(() => {
+      waiting = false;
+      run();
+    }, 60);
+  };
+  const start = () => {
+    run();
+    if (!flags.includes('stay')) return;
+    new MutationObserver(again).observe(document, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      attributeFilter: attributes,
+    });
+  };
+  if (flags.includes('asap')) start();
+  else tollgateWhen(flags.includes('complete') ? 'complete' : 'interactive', start);
+}

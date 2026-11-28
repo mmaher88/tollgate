@@ -1,10 +1,15 @@
 //! Cosmetic filtering: hiding what the cosmetic rules of the filter lists (`##selector`)
-//! name on a page, such as the frame an ad was in or a cookie notice.
+//! name on a page, such as the frame an ad was in or a cookie notice, and running the
+//! scriptlets their `##+js(...)` rules name.
 //!
 //! A proxy sees a page only as the bytes of its HTML, so it adds a stylesheet and a script
-//! to each page a browser navigates to (see [`Page`]), and serves both itself, under
-//! [`PREFIX`] on the page's own origin (see [`answer`]):
+//! to each page a browser navigates to (see [`Page`]), and before them, for a page with
+//! scriptlet rules, a script for those. It serves all of them itself, under [`PREFIX`] on
+//! the page's own origin (see [`answer`]):
 //!
+//! - `scriptlets.js` holds the page's scriptlets (see `tollgate_filter`'s `scriptlets`)
+//!   and their calls. Its element comes first in the page and is not `async`, so it runs
+//!   before any of the page's scripts, which is when a scriptlet has to be in place.
 //! - `hide.css` holds the rules for the page's site and the generic rules that are not
 //!   keyed by a class or an id, as `selector{display:none!important}`. A stylesheet in the
 //!   `<head>` holds rendering back until it has loaded, so what it hides never shows.
@@ -17,7 +22,7 @@
 //!
 //! Not covered: pages loaded over plain `http://` (browsers do not say there which
 //! requests are navigations), pages a service worker builds from files it fetched itself,
-//! and rules that need more than hiding (scriptlets, `:style()`, procedural selectors).
+//! and procedural rules (`:has-text()`, `:style()` and the like).
 
 use http_body_util::{BodyExt, Full, Limited};
 use hyper::body::Incoming;
@@ -44,6 +49,7 @@ use crate::{csp, limits};
 /// version of what is served there: a page from a browser's cache keeps asking for the
 /// version it was given.
 pub(crate) const PREFIX: &str = "/.tollgate/";
+const SCRIPTLETS_JS: &str = "/.tollgate/1/scriptlets.js";
 const HIDE_CSS: &str = "/.tollgate/1/hide.css";
 const PAGE_JS: &str = "/.tollgate/1/page.js";
 const SELECTORS: &str = "/.tollgate/1/selectors";
@@ -105,15 +111,23 @@ pub(crate) async fn answer(
     let home = format!("https://{authority}/");
     let same_site = |url: &str| url_host(url).is_some_and(|host| host.eq_ignore_ascii_case(name));
     let path = request.uri().path();
+    // The stylesheet's link and the scriptlets' element ask for the page's whole URL as
+    // the referrer.
+    let referrer = request
+        .headers()
+        .get(REFERER)
+        .and_then(|referer| referer.to_str().ok())
+        .filter(|referer| same_site(referer))
+        .unwrap_or(&home);
     if request.method() == Method::GET && path == HIDE_CSS {
-        // The stylesheet's link asks for the page's whole URL as the referrer.
-        let page = request
-            .headers()
-            .get(REFERER)
-            .and_then(|referer| referer.to_str().ok())
-            .filter(|referer| same_site(referer))
-            .unwrap_or(&home);
-        served("text/css; charset=utf-8", hide_css(ctx, engine, page))
+        served("text/css; charset=utf-8", hide_css(ctx, engine, referrer))
+    } else if request.method() == Method::GET && path == SCRIPTLETS_JS {
+        let script = if allowlisted(ctx, referrer) {
+            String::new()
+        } else {
+            engine.page_cosmetics(referrer).script
+        };
+        served("text/javascript; charset=utf-8", script)
     } else if request.method() == Method::GET && path == PAGE_JS {
         served("text/javascript; charset=utf-8", SCRIPT.to_string())
     } else if request.method() == Method::POST && path == SELECTORS {
@@ -194,7 +208,8 @@ fn generic(ctx: &ProxyContext, engine: &FilterEngine, page: &str, survey: &Surve
 /// A page that gets the stylesheet and the script: the response to a browser's navigation,
 /// in a tab or in a frame, when it turns out to be HTML.
 pub(crate) struct Page {
-    /// Lets the two elements through a Content-Security-Policy that works with nonces.
+    url: String,
+    /// Lets the added elements through a Content-Security-Policy that works with nonces.
     nonce: String,
 }
 
@@ -243,7 +258,10 @@ impl Page {
         request
             .headers_mut()
             .insert(ACCEPT_ENCODING, HeaderValue::from_static(encoding));
-        Some(Page { nonce })
+        Some(Page {
+            url: url.to_string(),
+            nonce,
+        })
     }
 
     /// The response for the client: with the addition when it is an HTML page (see
@@ -283,8 +301,14 @@ impl Page {
         for name in BODY_HEADERS {
             parts.headers.remove(name);
         }
+        // The page's scriptlets get an element of their own, and only when there are any:
+        // it holds the page's scripts back until it has run.
+        let engine = ctx.filter.load();
+        let scriptlets = engine
+            .as_ref()
+            .is_some_and(|engine| !engine.page_cosmetics(&self.url).script.is_empty());
         let stats = ctx.stats.clone();
-        let body = Injected::new(body, gzip, self.addition().into(), move || {
+        let body = Injected::new(body, gzip, self.addition(scriptlets).into(), move || {
             Stats::inc(&stats.cosmetic_pages);
         });
         Response::from_parts(parts, body.boxed_unsync())
@@ -294,10 +318,22 @@ impl Page {
     /// the first 1024 bytes, where browsers look for it; so the page's URL is not in it,
     /// and the stylesheet's request names the page by its referrer, in full whatever the
     /// page's referrer policy.
-    fn addition(&self) -> String {
+    ///
+    /// With `scriptlets`, the element for the page's scriptlets comes first: a script
+    /// without `async` runs before anything after it in the page, so before the page's
+    /// own scripts.
+    fn addition(&self, scriptlets: bool) -> String {
         let nonce = &self.nonce;
+        let first = if scriptlets {
+            format!(
+                "<script src=\"{SCRIPTLETS_JS}\" referrerpolicy=\"unsafe-url\" \
+                 nonce=\"{nonce}\"></script>"
+            )
+        } else {
+            String::new()
+        };
         format!(
-            "<link rel=\"stylesheet\" href=\"{HIDE_CSS}\" referrerpolicy=\"unsafe-url\" \
+            "{first}<link rel=\"stylesheet\" href=\"{HIDE_CSS}\" referrerpolicy=\"unsafe-url\" \
              nonce=\"{nonce}\"><script src=\"{PAGE_JS}\" nonce=\"{nonce}\" async></script>"
         )
     }
@@ -463,22 +499,31 @@ mod tests {
     #[test]
     fn the_addition_is_short_and_carries_the_nonce() {
         let page = Page {
+            url: "https://example.com/".to_string(),
             nonce: "0123456789abcdef0123456789abcdef".to_string(),
         };
-        let addition = page.addition();
-        assert!(addition.len() < 256, "{}", addition.len());
-        assert_eq!(
+        let nonces = |addition: &str| {
             addition
                 .matches("nonce=\"0123456789abcdef0123456789abcdef\"")
-                .count(),
-            2
-        );
+                .count()
+        };
+        let addition = page.addition(false);
+        assert!(addition.len() < 256, "{}", addition.len());
+        assert_eq!(nonces(&addition), 2);
         assert!(addition.is_ascii());
+        // With scriptlets, their element comes first, and holds the rest back: no async.
+        let with_scriptlets = page.addition(true);
+        assert!(with_scriptlets.len() < 400, "{}", with_scriptlets.len());
+        assert_eq!(nonces(&with_scriptlets), 3);
+        assert!(with_scriptlets.starts_with("<script src=\"/.tollgate/1/scriptlets.js\" "));
+        assert!(with_scriptlets.ends_with(&addition));
+        assert_eq!(with_scriptlets.matches("async").count(), 1);
     }
 
     #[test]
     fn every_policy_header_is_widened_and_the_others_are_kept() {
         let page = Page {
+            url: "https://example.com/".to_string(),
             nonce: "N".to_string(),
         };
         let mut headers = HeaderMap::new();

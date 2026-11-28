@@ -90,6 +90,7 @@ fn compile_default_lists() {
                 format,
                 target,
                 exempt_sensitive_hosts,
+                trusted: false,
             }
         })
         .collect();

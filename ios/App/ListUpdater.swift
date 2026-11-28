@@ -199,6 +199,9 @@ final class ListUpdater: ObservableObject {
         /// Whether the core leaves out the list's blocks of hosts of sensitive services and
         /// banks (`FilterList.exemptSensitiveHosts`); false for custom lists.
         var exemptSensitiveHosts = false
+        /// Whether the list may use the scriptlets that act for the visitor
+        /// (`FilterList.trusted`); false for custom lists.
+        var trusted = false
         /// The custom list this source comes from, whose type is checked against its
         /// content; nil for a built-in list.
         var custom: CustomList? = nil
@@ -225,7 +228,7 @@ final class ListUpdater: ObservableObject {
         var problems: [String] = []
         var sources = FilterLists.defaults.filter(settings.isEnabled).map {
             Source(cacheKey: $0.id, name: $0.name, url: $0.url, format: $0.format, target: $0.target,
-                   exemptSensitiveHosts: $0.exemptSensitiveHosts)
+                   exemptSensitiveHosts: $0.exemptSensitiveHosts, trusted: $0.trusted)
         }
         for list in settings.custom {
             // Settings shows the reason on the list's row.
@@ -287,9 +290,11 @@ final class ListUpdater: ObservableObject {
                     target = kind.target
                 }
             }
-            // The core refuses the exemption on a request list, which would fail the compile.
+            // The core refuses the exemption on a request list and trust on a DNS list,
+            // which would fail the compile.
             inputs.append(ListInput(name: source.name, text: listText, format: format, target: target,
-                                    exemptSensitiveHosts: source.exemptSensitiveHosts && target == .dns))
+                                    exemptSensitiveHosts: source.exemptSensitiveHosts && target == .dns,
+                                    trusted: source.trusted && target == .url))
         }
         if !sources.isEmpty, inputs.isEmpty {
             warnings = problems
@@ -300,8 +305,9 @@ final class ListUpdater: ObservableObject {
 
         let myRules = settings.myRules.trimmingCharacters(in: .whitespacesAndNewlines)
         if !myRules.isEmpty {
-            // The user's rules block requests and, for ||domain^ rules, DNS names too.
-            inputs.append(ListInput(name: "My rules", text: myRules, format: .adblock, target: .url))
+            // The user's rules block requests and, for ||domain^ rules, DNS names too. They
+            // are the owner's own, so they may use every scriptlet.
+            inputs.append(ListInput(name: "My rules", text: myRules, format: .adblock, target: .url, trusted: true))
             inputs.append(ListInput(name: "My rules (DNS)", text: myRules, format: .adblock, target: .dns))
         }
 

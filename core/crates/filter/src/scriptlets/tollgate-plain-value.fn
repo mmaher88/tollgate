@@ -1,0 +1,12 @@
+function tollgatePlainValue(value) {
+  // True for the values a list that is not trusted may write into a cookie or into
+  // storage: a small number, or one of the words consent is recorded with.
+  if (/^\d+$/.test(value)) return Number(value) <= 32767;
+  const words =
+    'true false t f yes no y n ok on off accept accepted reject rejected notaccepted allow ' +
+    'allowed deny denied disallow approved disapproved agree disagree checked unchecked ' +
+    'dismiss dismissed enable enabled disable disabled essential nonessential necessary ' +
+    'required mandatory functional granted done decline declined closed hide hidden ' +
+    'forbidden forever all none next';
+  return words.split(' ').includes(String(value).toLowerCase());
+}

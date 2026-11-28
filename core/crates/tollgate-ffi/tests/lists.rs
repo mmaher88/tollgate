@@ -23,6 +23,7 @@ fn input(name: &str, text: &str, format: ListFormat, target: ListTarget) -> List
         format,
         target,
         exempt_sensitive_hosts: false,
+        trusted: false,
     }
 }
 
@@ -286,6 +287,51 @@ fn exempting_lists_leave_sensitive_and_bank_hosts_unblocked() {
     ] {
         assert!(domains.is_blocked(&host), "{host}");
     }
+}
+
+#[test]
+fn only_a_trusted_list_gets_the_scriptlets_that_act_for_the_visitor() {
+    let rules = "example.com##+js(trusted-click-element, #reject)\n\
+                 example.com##+js(set-constant, ads, false)\n\
+                 !#if env_firefox\nexample.com##+js(nowebrtc)\n!#endif\n";
+    let script = |trusted: bool| {
+        let tmp = tempfile::tempdir().unwrap();
+        let list = ListInput {
+            trusted,
+            ..input("cookies", rules, ListFormat::Adblock, ListTarget::Url)
+        };
+        let report = compile_lists(vec![list], tmp.path().to_str().unwrap().to_string()).unwrap();
+        // The rule for another browser is not counted, and not compiled.
+        assert_eq!(report.cosmetic_rules, 2);
+        FilterEngine::load(&tmp.path().join(ENGINE_FILE))
+            .unwrap()
+            .page_cosmetics("https://example.com/")
+            .script
+    };
+    let trusted = script(true);
+    assert!(trusted.contains("tollgateTrustedClickElement(\"#reject\")"));
+    assert!(trusted.contains("tollgateSetConstant(\"ads\", \"false\")"));
+    assert!(!trusted.contains("tollgateNoWebRTC"));
+    let other = script(false);
+    assert!(!other.contains("tollgateTrustedClickElement"));
+    assert!(other.contains("tollgateSetConstant(\"ads\", \"false\")"));
+}
+
+#[test]
+fn a_dns_list_cannot_be_trusted() {
+    let tmp = tempfile::tempdir().unwrap();
+    let list = ListInput {
+        trusted: true,
+        ..input("dns", DNS_RULES, ListFormat::Adblock, ListTarget::Dns)
+    };
+    let result = compile_lists(vec![list], tmp.path().to_str().unwrap().to_string());
+    assert_eq!(
+        result,
+        Err(TollgateError::Config {
+            message: "list \"dns\" is trusted with scriptlets, which only a request list has"
+                .to_string()
+        })
+    );
 }
 
 #[test]

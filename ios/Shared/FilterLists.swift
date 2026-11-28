@@ -13,6 +13,11 @@ struct FilterList: Identifiable {
     /// out (`ListInput.exemptSensitiveHosts`), so that a list added for wider coverage
     /// cannot break a bank or identity app by blocking its telemetry.
     var exemptSensitiveHosts = false
+    /// A `.url` list whose rules may use the scriptlets that act for the visitor with values
+    /// the list chooses, such as setting any cookie or clicking a button
+    /// (`ListInput.trusted`): uBlock Origin's own lists, as in uBlock Origin itself. A list
+    /// added by address never is.
+    var trusted = false
 }
 
 enum FilterLists {
@@ -40,6 +45,14 @@ enum FilterLists {
             id: "easylist-cookie", name: "EasyList Cookie List",
             url: URL(string: "https://secure.fanboy.co.nz/fanboy-cookiemonster.txt")!,
             format: .adblock, target: .url),
+        // The notices the list above cannot hide away: those that need an answer, which
+        // these rules give with scriptlets (a consent cookie set, a button clicked, and
+        // where a site offers no other way, "accept"). About 380 KB of text and 0.3 MB
+        // more in engine.dat.
+        FilterList(
+            id: "ublock-cookies", name: "uBlock filters – Cookie Notices",
+            url: URL(string: "https://ublockorigin.github.io/uAssets/filters/annoyances-cookies.txt")!,
+            format: .adblock, target: .url, trusted: true),
         FilterList(
             id: "adguard-dns", name: "AdGuard DNS filter",
             url: URL(string: "https://adguardteam.github.io/AdGuardSDNSFilter/Filters/filter.txt")!,

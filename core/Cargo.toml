@@ -43,6 +43,8 @@ webpki-roots = "1.0.9"
 # that a page is never handed one a browser would reject.
 adblock = { version = "=0.13.3", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling", "css-validation"] }
 memmap2 = "0.9.11"
+# Already in the tree through adblock, whose resources are handed over in base64.
+base64 = "0.22.1"
 
 libc = "0.2.189"
 log = "0.4.34"
