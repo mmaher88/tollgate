@@ -1,0 +1,38 @@
+name: icon
+
+# Renders the app icon, and any candidates in tooling/icon-lab, with Icon Composer's
+# command-line tool, in every appearance, and stores the pictures as an artifact.
+on:
+  push:
+    paths:
+      - ios/App/AppIcon.icon/**
+      - tooling/icon-lab/**
+      - tooling/ci/render-icon.sh
+      - .github/workflows/icon.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: icon-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  render:
+    runs-on: xcode-27
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Render
+        run: |
+          shopt -s nullglob
+          tooling/ci/render-icon.sh build/icon ios/App/AppIcon.icon tooling/icon-lab/*.icon
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: icon-preview
+          path: build/icon
+          retention-days: 14
