@@ -1154,9 +1154,8 @@ with earlier sections, this section wins.
   keyed by a class or an id, of which a list has tens of thousands. `CompileReport` counts
   the cosmetic rules. Measured with EasyList, EasyPrivacy, AdGuard Mobile Ads and the
   cookie list below: 112,154 request rules and 54,657 cosmetic rules; `engine.dat` grows
-  from 4.8 MiB to 7.4 MiB, which is also what the tunnel holds in memory (the budget for
-  the engine is 8 MiB); a page's rules take about 0.2 ms to look up and are about 900
-  selectors, 26 KB of CSS.
+  from 4.8 MiB to 7.4 MiB (for what it takes in memory, see stage 2); a page's rules
+  take about 0.2 ms to look up and are about 900 selectors, 26 KB of CSS.
 - **A built-in cookie list.** EasyList Cookie List (`fanboy-cookiemonster.txt`) joins the
   built-in request lists: mostly cosmetic rules for cookie and consent notices. Notices
   that only a click dismisses, or that lock scrolling, need stages 2 and 3.
@@ -1285,8 +1284,15 @@ Where this section disagrees with earlier sections, this section wins.
   gets no such element, since it would hold the page's scripts back for nothing. The
   Content-Security-Policy is widened as in stage 1; the element is one more script
   element.
+- **Memory.** With every built-in list `engine.dat` is 7.7 MiB. Loaded in a fresh
+  process on Linux it takes 8.1 MiB of resident memory, and 8.8 MiB after 2,000 request
+  checks and a few page lookups. That is just over the 8 MiB the revised budget gives
+  the engine, a figure that was the top of what the network rules alone took when it was
+  set (5.8 to 8 MiB), so the Rust total is about 29 MiB instead of 28, against the
+  35 MiB target and the 50 MiB at which iOS ends the tunnel. With uBlock filters as
+  well, which is not built in: 9.4 MiB, 10.2 MiB and 10.8 MiB.
 - **A second cookie list.** uBlock filters – Cookie Notices joins the built-in lists,
-  trusted: 0.3 MiB more in `engine.dat` (7.7 MiB with every built-in list). It is what
+  trusted: 0.3 MiB more in `engine.dat`. It is what
   answers the notices that hiding cannot remove. Its rules choose the answer: a consent
   cookie that says no where the site takes one, a click on "reject" where there is such
   a button, and "accept" where a site offers nothing else (the Guardian's notice is one
