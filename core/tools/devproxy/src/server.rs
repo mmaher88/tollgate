@@ -80,8 +80,9 @@ async fn compile(args: &Args, data_dir: &str) -> Result<(), String> {
     }
     let report = compile_lists(inputs, data_dir.to_string()).map_err(|e| e.to_string())?;
     log::info!(
-        "compiled {} network rules ({} bytes) and {} DNS names ({} bytes)",
+        "compiled {} network rules and {} cosmetic rules ({} bytes) and {} DNS names ({} bytes)",
         report.network_rules,
+        report.cosmetic_rules,
         report.engine_bytes,
         report.domain_entries,
         report.domains_bytes
@@ -155,6 +156,7 @@ impl DevProxy {
         let ctx = Arc::new(ProxyContext {
             policy: Arc::new(policy),
             filter: ArcSwapOption::new(filter.map(Arc::new)),
+            cosmetic: config.cosmetic_filtering,
             // The same set as the DNS responder, like the tunnel.
             domains: ArcSwapOption::new(domains.clone()),
             ca: Arc::new(ca),

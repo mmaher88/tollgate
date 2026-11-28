@@ -127,7 +127,7 @@ pub(crate) fn domain_blocked_by(ctx: &ProxyContext, host: &str) -> Option<Blocke
 
 /// The host of an absolute URL, without userinfo, port, IPv6 brackets or a trailing dot.
 /// `None` for anything that is not `scheme://host...`, such as an empty source or `null`.
-fn url_host(url: &str) -> Option<&str> {
+pub(crate) fn url_host(url: &str) -> Option<&str> {
     let (_, rest) = url.split_once("://")?;
     let authority = rest.split(['/', '?', '#']).next()?;
     let authority = authority

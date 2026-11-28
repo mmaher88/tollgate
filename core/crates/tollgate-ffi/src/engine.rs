@@ -139,6 +139,8 @@ pub struct Stats {
     pub tls_client_rejections: u64,
     pub tls_abandoned_after_handshake: u64,
     pub tls_silent_refusals: u64,
+    /// Pages that got the stylesheet and the script of cosmetic filtering.
+    pub cosmetic_pages: u64,
 }
 
 impl From<StatsSnapshot> for Stats {
@@ -157,6 +159,7 @@ impl From<StatsSnapshot> for Stats {
             tls_client_rejections: s.tls_client_rejections,
             tls_abandoned_after_handshake: s.tls_abandoned_after_handshake,
             tls_silent_refusals: s.tls_silent_refusals,
+            cosmetic_pages: s.cosmetic_pages,
         }
     }
 }
@@ -475,6 +478,7 @@ impl Engine {
         let proxy = Arc::new(ProxyContext {
             policy: Arc::new(policy),
             filter: ArcSwapOption::new(filter),
+            cosmetic: config.cosmetic_filtering,
             domains: ArcSwapOption::new(domains.clone()),
             ca: Arc::new(ca),
             stats: stats.clone(),

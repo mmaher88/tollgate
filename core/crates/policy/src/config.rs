@@ -89,6 +89,9 @@ pub struct Config {
     /// Intercepted client connections allowed at once; above it new ones pass through.
     /// Default 32.
     pub max_intercepted_connections: u32,
+    /// Cosmetic filtering: on intercepted connections, pages get what the lists' cosmetic
+    /// rules name hidden (the frame an ad was in, a cookie notice). Default true.
+    pub cosmetic_filtering: bool,
 }
 
 impl Default for Config {
@@ -104,6 +107,7 @@ impl Default for Config {
             allowlist: Vec::new(),
             mitm_enabled: true,
             max_intercepted_connections: 32,
+            cosmetic_filtering: true,
         }
     }
 }

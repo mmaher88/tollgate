@@ -9,7 +9,8 @@ use hyper::{HeaderMap, Request, Response, StatusCode, Uri, Version};
 use tollgate_common::clock::unix_secs;
 use tollgate_policy::Decision;
 
-use crate::body::{Body, DoneBody, blocked, blocked_page, status, text};
+use crate::body::{Body, DoneBody, blocked, blocked_page, incoming, status, text};
+use crate::cosmetic::{self, Page};
 use crate::filtering::is_blocked;
 use crate::idle::InFlight;
 use crate::intercept::Origin;
@@ -213,7 +214,9 @@ impl Destination {
 }
 
 /// Filters and forwards one request; a blocked one, WebSocket upgrades included, is
-/// answered by [`answer_blocked`]. The flag is true when a WebSocket upstream's TLS
+/// answered by [`answer_blocked`]. A request under `cosmetic::PREFIX` is answered by the
+/// proxy itself, and the response to a browser's navigation gets the stylesheet and the
+/// script of cosmetic filtering (see [`Page`]). The flag is true when a WebSocket upstream's TLS
 /// failed in a way that makes the host a learned pin (see `upstream::needs_passthrough`);
 /// any other request that teaches a pin gets [`NoResponse::PassedThrough`].
 async fn forward(
@@ -228,6 +231,12 @@ async fn forward(
         && !origin.matches(authority)
     {
         return Ok((status(StatusCode::MISDIRECTED_REQUEST), false));
+    }
+    // The proxy's own part of every origin, which the server never sees.
+    if cosmetic::is_endpoint(request.uri().path()) {
+        let authority = origin.authority();
+        let answer = cosmetic::answer(&state.ctx, &origin.name, &authority, request).await;
+        return Ok((answer, false));
     }
     let path_and_query = request
         .uri()
@@ -256,14 +265,21 @@ async fn forward(
     if let Ok(uri) = url.parse::<Uri>() {
         *request.uri_mut() = uri;
     }
+    let page = Page::plan(&state.ctx, &url, &mut request);
     // The pool takes the request, headers and all.
     let destination = Destination::of(request.headers());
     match state
         .pool
-        .send(&origin.target(), request.map(|b| b.boxed_unsync()))
+        .send(&origin.target(), request.map(incoming))
         .await
     {
-        Ok(response) => Ok((response, false)),
+        Ok(response) => {
+            let response = match page {
+                Some(page) => page.apply(&state.ctx, response),
+                None => response,
+            };
+            Ok((response, false))
+        }
         Err(e) => {
             state.log_upstream_failure(&origin.authority(), &e);
             failure(state, origin, &e, destination)

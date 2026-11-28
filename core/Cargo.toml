@@ -39,7 +39,9 @@ webpki-roots = "1.0.9"
 
 # Filtering. adblock is pinned exactly: the app writes engine.dat and the extension reads it.
 # default-features = false drops "single-thread", which would make the engine !Send.
-adblock = { version = "=0.13.3", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling"] }
+# css-validation checks the selectors of cosmetic rules when the lists are compiled, so
+# that a page is never handed one a browser would reject.
+adblock = { version = "=0.13.3", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling", "css-validation"] }
 memmap2 = "0.9.11"
 
 libc = "0.2.189"
@@ -70,6 +72,9 @@ http-body-util = "0.1.5"
 bytes = "1.12.1"
 # Already in the tree through hyper; the proxy reads stream resets and GOAWAY from its errors.
 h2 = "0.4.19"
+# Inflate, for the gzip pages the proxy adds its stylesheet and script to. Pure Rust, and
+# only the decoder is used.
+miniz_oxide = { version = "0.9.1", default-features = false, features = ["with-alloc"] }
 
 # tools/devproxy only. env_logger without regex, colors or timestamps; socket2 (already in
 # the tree through tokio) to share the DNS port with an mDNS responder.

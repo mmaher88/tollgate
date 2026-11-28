@@ -2,7 +2,7 @@ use std::io::Write;
 
 use tollgate_filter::{
     FilterEngine, FilterError, ListFormat, ListSource, REGEX_CLEANUP_INTERVAL,
-    REGEX_DISCARD_UNUSED, Verdict, network_rule_count,
+    REGEX_DISCARD_UNUSED, Verdict, rule_counts,
 };
 
 fn adblock(text: &str) -> ListSource<'_> {
@@ -202,18 +202,127 @@ fn hosts_lists_block_names_and_subdomains() {
     ));
 }
 
+const COSMETIC: &str = "\
+##.ad-banner
+###sponsor
+##div[data-ad]
+example.com##.sponsored
+example.com,other.test##aside.promo
+~example.com##.elsewhere
+example.com#@#.ad-banner
+quiet.test#@##sponsor
+@@||plain.test^$generichide
+plain.test##.own-rule
+||ads.com^
+";
+
+fn strings(items: &[&str]) -> Vec<String> {
+    items.iter().map(|s| s.to_string()).collect()
+}
+
 #[test]
-fn cosmetic_rules_are_dropped() {
-    // Same line numbers in both lists, so only the cosmetic rules differ.
-    let with_cosmetic = engine("##.ad-banner\nexample.com##.sponsored\n||ads.com^\n");
-    let without = engine("! one\n! two\n||ads.com^\n");
-    assert_eq!(with_cosmetic.serialize(), without.serialize());
-    assert!(blocked(
-        &with_cosmetic,
-        "https://ads.com/x",
-        "https://e.com/",
-        "script"
-    ));
+fn a_page_gets_the_rules_of_its_site_and_the_unkeyed_generic_ones() {
+    let e = engine(COSMETIC);
+    let page = e.page_cosmetics("https://www.example.com/news?id=1");
+    assert_eq!(page.hide, [".sponsored", "aside.promo", "div[data-ad]"]);
+    assert!(page.generic);
+    let elsewhere = e.page_cosmetics("https://unrelated.test/");
+    assert_eq!(elsewhere.hide, ["div[data-ad]"]);
+    // The network rule in the same list still blocks.
+    assert!(blocked(&e, "https://ads.com/x", "https://e.com/", "script"));
+}
+
+#[test]
+fn generic_rules_keyed_by_a_class_or_id_are_looked_up_with_the_page_s() {
+    let e = engine(COSMETIC);
+    let none = Default::default();
+    let found = e.generic_selectors(
+        &strings(&["ad-banner", "content"]),
+        &strings(&["sponsor"]),
+        &none,
+    );
+    assert_eq!(found, ["#sponsor", ".ad-banner"]);
+    assert!(
+        e.generic_selectors(&strings(&["content"]), &strings(&["main"]), &none)
+            .is_empty()
+    );
+    // A class is not an id, and the other way round.
+    assert!(
+        e.generic_selectors(&strings(&["sponsor"]), &strings(&["ad-banner"]), &none)
+            .is_empty()
+    );
+}
+
+#[test]
+fn a_site_s_exceptions_keep_generic_rules_off_it() {
+    let e = engine(COSMETIC);
+    let classes = strings(&["ad-banner"]);
+    let ids = strings(&["sponsor"]);
+    let example = e.page_cosmetics("https://example.com/");
+    assert_eq!(
+        e.generic_selectors(&classes, &ids, &example.exceptions),
+        ["#sponsor"]
+    );
+    let quiet = e.page_cosmetics("https://quiet.test/");
+    assert_eq!(
+        e.generic_selectors(&classes, &ids, &quiet.exceptions),
+        [".ad-banner"]
+    );
+}
+
+#[test]
+fn a_rule_for_every_site_but_one_is_a_generic_rule_with_an_exception() {
+    let e = engine(COSMETIC);
+    let classes = strings(&["elsewhere"]);
+    let unrelated = e.page_cosmetics("https://unrelated.test/");
+    assert_eq!(
+        e.generic_selectors(&classes, &[], &unrelated.exceptions),
+        [".elsewhere"]
+    );
+    let example = e.page_cosmetics("https://example.com/");
+    assert!(
+        e.generic_selectors(&classes, &[], &example.exceptions)
+            .is_empty()
+    );
+}
+
+#[test]
+fn generichide_takes_a_page_out_of_generic_hiding() {
+    let e = engine(COSMETIC);
+    let page = e.page_cosmetics("https://plain.test/page");
+    assert!(!page.generic);
+    assert_eq!(page.hide, [".own-rule"]);
+}
+
+#[test]
+fn a_url_the_engine_cannot_parse_gets_nothing_hidden() {
+    let e = engine(COSMETIC);
+    let page = e.page_cosmetics("not a url");
+    assert!(page.hide.is_empty());
+    assert!(!page.generic);
+}
+
+#[test]
+fn a_selector_a_browser_would_reject_is_left_out() {
+    let e = engine("example.com##.fine\nexample.com##..broken[\nexample.com##div:has-text(Ad)\n");
+    assert_eq!(e.page_cosmetics("https://example.com/").hide, [".fine"]);
+}
+
+#[test]
+fn cosmetic_rules_survive_engine_dat() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("engine.dat");
+    std::fs::write(&path, engine(COSMETIC).serialize()).unwrap();
+    let loaded = FilterEngine::load(&path).unwrap();
+    assert_eq!(
+        loaded.page_cosmetics("https://example.com/").hide,
+        [".sponsored", "aside.promo", "div[data-ad]"]
+    );
+    let none = Default::default();
+    assert_eq!(
+        loaded.generic_selectors(&strings(&["ad-banner"]), &[], &none),
+        [".ad-banner"]
+    );
 }
 
 #[test]
@@ -224,15 +333,15 @@ fn unparseable_urls_are_allowed() {
 }
 
 #[test]
-fn counts_network_rules_only() {
+fn counts_network_and_cosmetic_rules() {
     let text = "! comment\n[Adblock Plus 2.0]\n||a.com^\n##.ad\nexample.com##.x\n/ads.js\n@@||b.com^\n||c.com^$popup\n\n";
-    assert_eq!(network_rule_count(&[adblock(text)]), 3);
+    assert_eq!(rule_counts(&[adblock(text)]), (3, 2));
     let hosts = ListSource {
         name: "hosts",
         text: "0.0.0.0 a.example\n127.0.0.1 localhost\n# c\n",
         format: ListFormat::Hosts,
     };
-    assert_eq!(network_rule_count(&[adblock(text), hosts]), 4);
+    assert_eq!(rule_counts(&[adblock(text), hosts]), (4, 2));
 }
 
 const RULES: &str = "||doubleclick.net^\n/ads.js\n@@||example.com/ads.js\n||tracker.com^$third-party\n/banner/*/img^\n";

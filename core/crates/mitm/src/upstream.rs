@@ -48,7 +48,7 @@ use tollgate_common::resolve::Resolve;
 use tollgate_policy::Decision;
 
 use crate::ProxyContext;
-use crate::body::{Body, DoneBody};
+use crate::body::{Body, BodyError, DoneBody};
 use crate::cut::{Cutter, cuttable};
 use crate::http::{authority, join_cookies, strip_hop_by_hop};
 use crate::limits::{
@@ -1203,7 +1203,7 @@ impl Pool {
                 inner.give_back(target, h1);
             }
         });
-        Response::from_parts(parts, body.boxed_unsync())
+        Response::from_parts(parts, body.map_err(BodyError::from).boxed_unsync())
     }
 }
 

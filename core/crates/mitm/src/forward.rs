@@ -1,10 +1,9 @@
 //! Requests sent to the proxy in absolute form (`GET http://host/path`), not tunneled.
 
-use http_body_util::BodyExt;
 use hyper::body::Incoming;
 use hyper::{Request, Response, StatusCode};
 
-use crate::body::{Body, status};
+use crate::body::{Body, incoming, status};
 use crate::filtering::{is_blocked, is_domain_blocked};
 use crate::http::bare_host;
 use crate::proxy::State;
@@ -46,11 +45,7 @@ pub(crate) async fn forward(
     if is_blocked(&state.ctx, &url, uri.path(), request.headers(), None) {
         return answer_blocked(request.headers());
     }
-    match state
-        .pool
-        .send(&target, request.map(|b| b.boxed_unsync()))
-        .await
-    {
+    match state.pool.send(&target, request.map(incoming)).await {
         Ok(response) => Ok(response),
         Err(e) => {
             state.log_upstream_failure(&target.authority(), &e);

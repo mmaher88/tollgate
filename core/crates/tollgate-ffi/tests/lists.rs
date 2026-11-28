@@ -7,8 +7,8 @@ use tollgate_ffi::{
 use tollgate_filter::{DOMAINS_FILE, DomainSet, ENGINE_FILE, FilterEngine, Verdict};
 use tollgate_policy::BundledGroup;
 
-const URL_RULES: &str =
-    "! Title: test URL list\n||ads.example^\n||tracker.example^$third-party\n/banner/*$image\n";
+const URL_RULES: &str = "! Title: test URL list\n||ads.example^\n||tracker.example^$third-party\n\
+                         /banner/*$image\n##.ad-frame\nnews.example##.cookie-notice\n";
 const DNS_RULES: &str = "! Title: test DNS list\n||dns-block.example^\n@@||ok.dns-block.example^\n";
 const HOSTS: &str = "# test hosts\n0.0.0.0 hosts-block.example\n127.0.0.1 localhost\n";
 
@@ -59,6 +59,7 @@ fn url_lists_feed_the_engine_and_dns_lists_the_blocklist() {
     )
     .unwrap();
     assert_eq!(report.network_rules, 3);
+    assert_eq!(report.cosmetic_rules, 2);
     assert_eq!(report.domain_entries, 3 + EXTRAS_ENTRIES);
     assert_eq!(
         report.engine_bytes,
@@ -122,10 +123,11 @@ fn no_lists_give_an_empty_engine_and_the_extras_alone() {
     assert_eq!(
         (
             report.network_rules,
+            report.cosmetic_rules,
             report.domain_entries,
             report.domains_bytes
         ),
-        (0, EXTRAS_ENTRIES, 40 + 8 * EXTRAS_ENTRIES)
+        (0, 0, EXTRAS_ENTRIES, 40 + 8 * EXTRAS_ENTRIES)
     );
     assert!(tmp.path().join(ENGINE_FILE).exists());
     assert!(tmp.path().join(DOMAINS_FILE).exists());

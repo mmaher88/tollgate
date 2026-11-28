@@ -6,13 +6,17 @@
 mod body;
 mod ca;
 mod connect;
+mod cosmetic;
+mod csp;
 mod cut;
 mod filtering;
 mod flight;
 mod forward;
+mod gunzip;
 mod hello;
 mod http;
 mod idle;
+mod inject;
 mod intercept;
 mod mobileconfig;
 mod options;

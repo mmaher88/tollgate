@@ -176,6 +176,7 @@ fn records_have_the_expected_swift_fields() {
             "tlsClientRejections:UInt64",
             "tlsAbandonedAfterHandshake:UInt64",
             "tlsSilentRefusals:UInt64",
+            "cosmeticPages:UInt64",
         ]
     );
     assert_eq!(

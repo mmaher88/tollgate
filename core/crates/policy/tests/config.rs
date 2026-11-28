@@ -61,7 +61,8 @@ fn default_json_has_stable_field_names() {
             "passthrough": [],
             "allowlist": [],
             "mitm_enabled": true,
-            "max_intercepted_connections": 32
+            "max_intercepted_connections": 32,
+            "cosmetic_filtering": true
         })
     );
 }
@@ -81,6 +82,18 @@ fn missing_fields_keep_their_defaults() {
             ..Config::default()
         }
     );
+}
+
+#[test]
+fn cosmetic_filtering_is_on_unless_switched_off() {
+    // A config written before the option existed has no key for it.
+    assert!(
+        Config::from_json(r#"{"mitm_enabled": true}"#)
+            .unwrap()
+            .cosmetic_filtering
+    );
+    let config = Config::from_json(r#"{"cosmetic_filtering": false}"#).unwrap();
+    assert!(!config.cosmetic_filtering);
 }
 
 #[test]
@@ -129,6 +142,7 @@ fn round_trip() {
         allowlist: vec!["*.shop.example".into(), "cdn.example.net".into()],
         mitm_enabled: false,
         max_intercepted_connections: 5,
+        cosmetic_filtering: false,
     };
     assert_eq!(Config::from_json(&config.to_json()).unwrap(), config);
 }

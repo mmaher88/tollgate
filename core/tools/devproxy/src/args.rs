@@ -39,8 +39,8 @@ pub enum Command {
     Help,
 }
 
-/// The lists the app ships with: three URL lists, then four DNS lists.
-pub const DEFAULT_LISTS: [(ListKind, &str); 7] = [
+/// The lists the app ships with: four URL lists, then four DNS lists.
+pub const DEFAULT_LISTS: [(ListKind, &str); 8] = [
     (ListKind::Url, "https://easylist.to/easylist/easylist.txt"),
     (
         ListKind::Url,
@@ -49,6 +49,10 @@ pub const DEFAULT_LISTS: [(ListKind, &str); 7] = [
     (
         ListKind::Url,
         "https://filters.adtidy.org/extension/ublock/filters/11.txt",
+    ),
+    (
+        ListKind::Url,
+        "https://secure.fanboy.co.nz/fanboy-cookiemonster.txt",
     ),
     (
         ListKind::Dns,
@@ -78,14 +82,16 @@ Options:
   --data-dir DIR     engine.dat, domains.bin, ca.pem, ca.key and learned-pins.json
                      (default: devproxy-data)
   --config FILE      config.json in the tunnel's format (default: built-in defaults)
-  --url-list SRC     adblock list for URL filtering; SRC is a file or an http(s) URL
+  --url-list SRC     adblock list for the proxy (requests to block, and what to hide
+                     on pages); SRC is a file or an http(s) URL
   --dns-list SRC     adblock-syntax list for the DNS blocklist
   --hosts-list SRC   hosts-format list for the DNS blocklist
   --exempting-dns-list SRC
                      like --dns-list, without its blocks of hosts of sensitive
                      services and banks (the app's bundled passthrough groups)
-  --default-lists    EasyList, EasyPrivacy, AdGuard Mobile Ads, AdGuard DNS filter,
-                     StevenBlack hosts, HaGeZi Multi LIGHT and OISD small, downloaded
+  --default-lists    EasyList, EasyPrivacy, AdGuard Mobile Ads, EasyList Cookie List,
+                     AdGuard DNS filter, StevenBlack hosts, HaGeZi Multi LIGHT and
+                     OISD small, downloaded
   --dns ADDR         UDP address of the DNS responder (default: 127.0.0.1:5353)
   --proxy ADDR       TCP address of the proxy (default: 127.0.0.1:8080)
   -h, --help         this text

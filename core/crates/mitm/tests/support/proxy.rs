@@ -45,6 +45,7 @@ pub fn context(ca: Arc<CertAuthority>, config: &Config, rules: Option<&str>) -> 
     ProxyContext {
         policy: Arc::new(Policy::new(config, None).unwrap()),
         filter: ArcSwapOption::new(filter),
+        cosmetic: config.cosmetic_filtering,
         domains: ArcSwapOption::empty(),
         ca,
         stats: Arc::new(Stats::default()),

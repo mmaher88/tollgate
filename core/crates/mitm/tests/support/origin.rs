@@ -198,6 +198,156 @@ fn headers(request: &Request<Incoming>) -> Response<OriginBody> {
     response
 }
 
+/// What `/html` serves.
+pub const PAGE: &str = "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\
+<title>A page</title></head>\n<body><p class=\"generic-ad\">An ad</p></body>\n</html>\n";
+
+/// A gzip member holding `data` (with zeros for the checksum and the length).
+pub fn gzip(data: &[u8]) -> Vec<u8> {
+    let mut out = vec![0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 0xff];
+    out.extend_from_slice(&miniz_oxide::deflate::compress_to_vec(data, 6));
+    out.extend_from_slice(&[0; 8]);
+    out
+}
+
+/// `/html?<flags>`: [`PAGE`] as `text/html`, with the request's `Accept-Encoding` in
+/// `x-accept-encoding`. Flags, joined by `&`:
+///
+/// - `gzip`: gzip, when the request accepts it.
+/// - `br`: labelled `br` whatever the request accepts (the bytes are not brotli).
+/// - `json`: labelled `application/json`.
+/// - `csp`: with a Content-Security-Policy that admits scripts by nonce only.
+/// - `unmodified`: `304` without a body (with the policy, if `csp` is given too).
+/// - `long`: with 6,000 paragraphs in the body, over 200 KiB.
+fn page(request: &Request<Incoming>) -> Response<OriginBody> {
+    let query = request.uri().query().unwrap_or("");
+    let flag = |name: &str| query.split('&').any(|flag| flag == name);
+    let accept = request
+        .headers()
+        .get("accept-encoding")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_string();
+    let mut text = PAGE.to_string();
+    if flag("long") {
+        let filler: String = (0..6000)
+            .map(|i| format!("<p class=\"p{}\">paragraph {i:06}</p>\n", i % 7))
+            .collect();
+        text = text.replace("</body>", &format!("{filler}</body>"));
+    }
+    let mut body = text.into_bytes();
+    let mut response = Response::builder()
+        .header("x-accept-encoding", &accept)
+        .header("etag", "\"v1\"")
+        .header("accept-ranges", "bytes");
+    response = if flag("json") {
+        response.header("content-type", "application/json")
+    } else {
+        response.header("content-type", "text/html; charset=utf-8")
+    };
+    if flag("csp") {
+        response = response.header(
+            "content-security-policy",
+            "default-src 'self'; script-src 'nonce-abc' 'strict-dynamic'; style-src 'self'",
+        );
+    }
+    if flag("br") {
+        response = response.header("content-encoding", "br");
+    } else if flag("gzip") && accept.split(',').any(|coding| coding.trim() == "gzip") {
+        body = gzip(&body);
+        response = response.header("content-encoding", "gzip");
+    }
+    if flag("unmodified") {
+        return response.status(304).body(full("")).unwrap();
+    }
+    response
+        .header("content-length", body.len())
+        .body(full(body))
+        .unwrap()
+}
+
+/// The Content-Security-Policies `/fixture` can come with, by name. The page's own inline
+/// style and script carry the nonce `abc`.
+pub const FIXTURE_POLICIES: [(&str, &str); 5] = [
+    // Nonces and 'strict-dynamic', as sites that follow the current advice have it.
+    (
+        "strict",
+        "default-src 'self'; script-src 'nonce-abc' 'strict-dynamic'; style-src 'nonce-abc'",
+    ),
+    // Inline code allowed, which a nonce would switch off; nothing from the origin.
+    (
+        "inline",
+        "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'",
+    ),
+    // Other hosts only, and requests to another host only.
+    (
+        "hosts",
+        "default-src 'none'; script-src 'nonce-abc' https://cdn.example; \
+         style-src 'nonce-abc' https://cdn.example; connect-src https://api.example",
+    ),
+    // Nothing at all but the page's own inline code, by hash-less nonce.
+    (
+        "none",
+        "default-src 'none'; script-src-elem 'nonce-abc'; style-src-elem 'nonce-abc'",
+    ),
+    // Everything from the origin: nothing to widen.
+    ("self", "default-src 'self' 'unsafe-inline'"),
+];
+
+/// `/fixture`: a page for a real browser (see `tests/browser.rs`), with one element for
+/// each way a cosmetic rule can apply, each in a `div` whose id says which. `?csp=<name>`
+/// adds one of [`FIXTURE_POLICIES`] as a header, `?meta=<name>` as a `<meta>` element.
+fn fixture(request: &Request<Incoming>) -> Response<OriginBody> {
+    let query = request.uri().query().unwrap_or("");
+    let policy = |key: &str| {
+        let name = query
+            .split('&')
+            .find_map(|pair| pair.strip_prefix(key)?.strip_prefix('='))?;
+        let (_, policy) = FIXTURE_POLICIES.iter().find(|(known, _)| *known == name)?;
+        Some(*policy)
+    };
+    let meta = policy("meta")
+        .map(|policy| format!("<meta http-equiv=\"Content-Security-Policy\" content=\"{policy}\">"))
+        .unwrap_or_default();
+    let page = format!(
+        r#"<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+{meta}
+<title>Tollgate fixture</title>
+<style nonce="abc">.box {{ height: 20px; }}</style>
+</head>
+<body>
+<div id="site" class="site-ad box">hidden by a rule for this site</div>
+<div id="attribute" data-ad class="box">hidden by a generic rule without a class or id</div>
+<div id="generic" class="generic-ad box">hidden by a generic rule for its class</div>
+<div id="ad-banner" class="box">hidden by a generic rule for its id</div>
+<div id="kept" class="article box">kept</div>
+<div id="excepted" class="excepted box">kept by an exception</div>
+<div id="toggled" class="box">hidden once its class is set</div>
+<script nonce="abc">
+  window.fixtureRan = true;
+  setTimeout(() => {{
+    const late = document.createElement('div');
+    late.id = 'late';
+    late.className = 'late-ad box';
+    late.textContent = 'hidden though added later';
+    document.body.appendChild(late);
+    document.getElementById('toggled').classList.add('toggled-ad');
+  }}, 200);
+</script>
+</body>
+</html>
+"#
+    );
+    let mut response = Response::builder().header("content-type", "text/html; charset=utf-8");
+    if let Some(policy) = policy("csp") {
+        response = response.header("content-security-policy", policy);
+    }
+    response.body(full(page)).unwrap()
+}
+
 /// Decrements `live` when a connection ends.
 pub struct Live(Arc<Counters>);
 
@@ -217,7 +367,7 @@ impl Drop for Live {
 }
 
 /// Answers `/echo` with [`echo`], `/big` with [`big`], `/headers` with [`headers`], `/drip`
-/// with [`drip`], and
+/// with [`drip`], `/html` with [`page`], `/fixture` with [`fixture`], and
 /// every other request with a line
 /// describing it: `GET /path?q authority=host:port version=HTTP/1.1 conn=1 cookie=a=1|b=2`.
 /// `?delay=<ms>` waits before answering.
@@ -232,6 +382,8 @@ async fn handle(
         "/big" => return Ok(big(&request, counters)),
         "/headers" => return Ok(headers(&request)),
         "/drip" => return Ok(drip(&request)),
+        "/html" => return Ok(page(&request)),
+        "/fixture" => return Ok(fixture(&request)),
         _ => {}
     }
     if let Some(ms) = request

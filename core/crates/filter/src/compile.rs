@@ -6,9 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::domain_set::hash_count;
-use crate::{
-    DnsList, DomainRules, FilterEngine, FilterError, ListFormat, ListSource, network_rule_count,
-};
+use crate::{DnsList, DomainRules, FilterEngine, FilterError, ListFormat, ListSource, rule_counts};
 
 pub const ENGINE_FILE: &str = "engine.dat";
 pub const DOMAINS_FILE: &str = "domains.bin";
@@ -17,6 +15,8 @@ pub const DOMAINS_FILE: &str = "domains.bin";
 pub struct CompileReport {
     /// Network rules in the engine.
     pub network_rules: u64,
+    /// Cosmetic rules in the engine: what to hide on pages.
+    pub cosmetic_rules: u64,
     /// Hashes in the DNS blocklist.
     pub domain_entries: u64,
     /// Wildcard patterns in the DNS blocklist: blocks and exceptions.
@@ -74,7 +74,7 @@ pub fn compile_split_exempting(
         path: dir.to_path_buf(),
         source,
     })?;
-    let network_rules = network_rule_count(engine_lists);
+    let (network_rules, cosmetic_rules) = rule_counts(engine_lists);
     let engine = FilterEngine::from_lists(engine_lists, false).serialize();
     let rules = DomainRules::parse_exempting(dns_lists);
     let domains = rules.encode();
@@ -91,6 +91,7 @@ pub fn compile_split_exempting(
     .sum();
     let report = CompileReport {
         network_rules,
+        cosmetic_rules,
         domain_entries: hash_count(&domains),
         domain_patterns,
         domain_exempted: rules.exempted,

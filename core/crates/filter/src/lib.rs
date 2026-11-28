@@ -1,5 +1,5 @@
-//! Request filtering: the adblock engine for URLs seen by the proxy, the hashed DNS
-//! blocklist, and compiling both from filter lists.
+//! Request filtering: the adblock engine for URLs seen by the proxy and for what to hide
+//! on a page, the hashed DNS blocklist, and compiling both from filter lists.
 
 mod compile;
 mod detect;
@@ -19,7 +19,7 @@ pub use detect::detect_format;
 pub use domain_rules::{DomainRules, MAX_UNKEYED_PATTERNS, MAX_WILDCARD_PATTERNS};
 pub use domain_set::{DomainSet, DomainSetError};
 pub use engine::{
-    FilterEngine, REGEX_CLEANUP_INTERVAL, REGEX_DISCARD_UNUSED, Verdict, network_rule_count,
+    FilterEngine, PageCosmetics, REGEX_CLEANUP_INTERVAL, REGEX_DISCARD_UNUSED, Verdict, rule_counts,
 };
 pub use exempt::Exemption;
 pub use request_type::{request_type, source_url};

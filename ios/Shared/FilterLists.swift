@@ -6,8 +6,8 @@ struct FilterList: Identifiable {
     let name: String
     let url: URL
     let format: ListFormat
-    /// `.url` lists go into the request engine (engine.dat), `.dns` lists into the DNS
-    /// blocklist (domains.bin).
+    /// `.url` lists go into the request engine (engine.dat), which blocks requests and says
+    /// what to hide on pages; `.dns` lists go into the DNS blocklist (domains.bin).
     let target: ListTarget
     /// A `.dns` list whose blocks of hosts of sensitive services and banks the core leaves
     /// out (`ListInput.exemptSensitiveHosts`), so that a list added for wider coverage
@@ -32,6 +32,13 @@ enum FilterLists {
         FilterList(
             id: "adguard-mobile", name: "AdGuard Mobile Ads",
             url: URL(string: "https://filters.adtidy.org/extension/ublock/filters/11.txt")!,
+            format: .adblock, target: .url),
+        // Cookie and consent notices: mostly cosmetic rules, which hide the notice on the
+        // page, and some request rules for the scripts that show one. About 900 KB of
+        // text and 1 MB more in engine.dat.
+        FilterList(
+            id: "easylist-cookie", name: "EasyList Cookie List",
+            url: URL(string: "https://secure.fanboy.co.nz/fanboy-cookiemonster.txt")!,
             format: .adblock, target: .url),
         FilterList(
             id: "adguard-dns", name: "AdGuard DNS filter",

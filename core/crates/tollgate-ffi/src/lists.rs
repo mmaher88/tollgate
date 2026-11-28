@@ -61,7 +61,8 @@ pub enum ListFormat {
 /// Which file a list feeds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
 pub enum ListTarget {
-    /// URL rules for the proxy (`engine.dat`): EasyList, EasyPrivacy, AdGuard Mobile Ads.
+    /// Rules for the proxy (`engine.dat`), which block requests by URL and say what to hide
+    /// on pages: EasyList, EasyPrivacy, AdGuard Mobile Ads, EasyList Cookie List.
     Url,
     /// Host names for the DNS blocklist (`domains.bin`): the AdGuard DNS filter, HaGeZi
     /// Multi LIGHT and OISD small in adblock syntax, StevenBlack hosts and other hosts
@@ -93,6 +94,8 @@ pub struct ListInput {
 pub struct CompileReport {
     /// Network rules in `engine.dat`.
     pub network_rules: u64,
+    /// Cosmetic rules in `engine.dat`: what to hide on pages.
+    pub cosmetic_rules: u64,
     /// Hashes in `domains.bin`.
     pub domain_entries: u64,
     pub engine_bytes: u64,
@@ -103,6 +106,7 @@ impl From<tollgate_filter::CompileReport> for CompileReport {
     fn from(report: tollgate_filter::CompileReport) -> CompileReport {
         CompileReport {
             network_rules: report.network_rules,
+            cosmetic_rules: report.cosmetic_rules,
             domain_entries: report.domain_entries,
             engine_bytes: report.engine_bytes,
             domains_bytes: report.domains_bytes,

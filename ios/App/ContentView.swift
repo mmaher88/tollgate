@@ -214,7 +214,7 @@ struct ContentView: View {
         case let .failed(message): return "Update failed: \(message)"
         case .idle:
             if let report = lists.lastReport {
-                return "\(report.networkRules.formatted()) request rules, \(report.domainEntries.formatted()) blocked domains"
+                return "\(report.networkRules.formatted()) request rules, \(report.cosmeticRules.formatted()) page rules, \(report.domainEntries.formatted()) blocked domains"
             }
             if let date = lists.lastUpdated {
                 return "Updated \(date.formatted(date: .abbreviated, time: .shortened))"
@@ -262,6 +262,7 @@ struct ContentView: View {
             let stats = tunnel.stats ?? TunnelStats()
             LabeledContent("Domains blocked", value: stats.dnsBlocked.formatted())
             LabeledContent("Requests blocked", value: stats.httpBlocked.formatted())
+            LabeledContent("Pages filtered", value: stats.cosmeticPages.formatted())
             LabeledContent("DNS queries", value: stats.dnsQueries.formatted())
             LabeledContent("Connections filtered", value: stats.connectionsIntercepted.formatted())
             LabeledContent("Connections passed through", value: stats.connectionsPassthrough.formatted())

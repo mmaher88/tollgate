@@ -1,5 +1,6 @@
-//! The adblock engine that checks the URLs the proxy sees.
+//! The adblock engine that checks the URLs the proxy sees and says what to hide on a page.
 
+use std::collections::HashSet;
 use std::fs::File;
 use std::path::Path;
 use std::time::Duration;
@@ -26,7 +27,22 @@ pub enum Verdict {
     },
 }
 
-/// Network rules only, no cosmetic rules. `Send + Sync`.
+/// What the cosmetic rules say about one page (see [`FilterEngine::page_cosmetics`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PageCosmetics {
+    /// CSS selectors of what to hide on the page, sorted: the rules for its site and the
+    /// generic rules that are not keyed by one class or id.
+    pub hide: Vec<String>,
+    /// The class and id selectors the page is exempt from, for
+    /// [`FilterEngine::generic_selectors`].
+    pub exceptions: HashSet<String>,
+    /// False when a `$generichide` exception takes the page out of generic hiding: `hide`
+    /// then holds no generic rule, and [`FilterEngine::generic_selectors`] must not be
+    /// asked.
+    pub generic: bool,
+}
+
+/// Network rules and cosmetic rules. `Send + Sync`.
 pub struct FilterEngine {
     engine: Engine,
 }
@@ -37,7 +53,7 @@ fn parse_options(format: ListFormat) -> ParseOptions {
             ListFormat::Adblock => FilterFormat::Standard,
             ListFormat::Hosts => FilterFormat::Hosts,
         },
-        rule_types: RuleTypes::NetworkOnly,
+        rule_types: RuleTypes::All,
         ..ParseOptions::default()
     }
 }
@@ -99,6 +115,42 @@ impl FilterEngine {
         }
     }
 
+    /// What to hide on the page at `url`, from the cosmetic rules (`##`, `#@#`). Rules that
+    /// need a script to apply (procedural ones, `:style()`, scriptlets) are not in it. A
+    /// URL the engine cannot parse gets nothing hidden and no generic rules.
+    pub fn page_cosmetics(&self, url: &str) -> PageCosmetics {
+        let url = lowercase_authority(url);
+        if Request::new(&url, &url, "document", "GET").is_err() {
+            return PageCosmetics::default();
+        }
+        let resources = self.engine.url_cosmetic_resources(&url);
+        let mut hide: Vec<String> = resources.hide_selectors.into_iter().collect();
+        hide.sort_unstable();
+        PageCosmetics {
+            hide,
+            exceptions: resources.exceptions,
+            generic: !resources.generichide,
+        }
+    }
+
+    /// The generic rules keyed by one of these classes or ids, as CSS selectors of what to
+    /// hide, sorted: most generic rules name one class or id, and only those of a page's
+    /// own classes and ids are worth giving it. `exceptions` is the page's
+    /// [`PageCosmetics::exceptions`].
+    pub fn generic_selectors(
+        &self,
+        classes: &[String],
+        ids: &[String],
+        exceptions: &HashSet<String>,
+    ) -> Vec<String> {
+        let mut selectors = self
+            .engine
+            .hidden_class_id_selectors(classes, ids, exceptions);
+        selectors.sort_unstable();
+        selectors.dedup();
+        selectors
+    }
+
     fn wrap(engine: Engine) -> FilterEngine {
         engine.set_regex_discard_policy(RegexManagerDiscardPolicy {
             cleanup_interval: REGEX_CLEANUP_INTERVAL,
@@ -108,24 +160,21 @@ impl FilterEngine {
     }
 }
 
-/// Number of network rules adblock accepts from these lists (cosmetic rules, comments and
-/// unsupported rules are not counted).
-pub fn network_rule_count(lists: &[ListSource]) -> u64 {
-    lists
-        .iter()
-        .map(|list| {
-            let options = parse_options(list.format);
-            list.text
-                .lines()
-                .filter(|line| {
-                    matches!(
-                        parse_filter(line, false, options),
-                        Ok(ParsedLine::Network(_))
-                    )
-                })
-                .count() as u64
-        })
-        .sum()
+/// Number of network rules and of cosmetic rules adblock accepts from these lists
+/// (comments and unsupported rules are not counted).
+pub fn rule_counts(lists: &[ListSource]) -> (u64, u64) {
+    let (mut network, mut cosmetic) = (0, 0);
+    for list in lists {
+        let options = parse_options(list.format);
+        for line in list.text.lines() {
+            match parse_filter(line, false, options) {
+                Ok(ParsedLine::Network(_)) => network += 1,
+                Ok(ParsedLine::Cosmetic(_)) => cosmetic += 1,
+                _ => {}
+            }
+        }
+    }
+    (network, cosmetic)
 }
 
 /// Lowercases the scheme and authority of `url`, leaving the path untouched. adblock matches

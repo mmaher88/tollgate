@@ -339,7 +339,7 @@ final class ListUpdater: ObservableObject {
                 pendingSettingsChange = false
                 UserDefaults.standard.set(false, forKey: Self.pendingKey)
             }
-            log.info("lists compiled: \(report.networkRules, privacy: .public) rules, \(report.domainEntries, privacy: .public) domains")
+            log.info("lists compiled: \(report.networkRules, privacy: .public) request rules, \(report.cosmeticRules, privacy: .public) page rules, \(report.domainEntries, privacy: .public) domains")
             state = .idle
             return true
         } catch {

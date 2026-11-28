@@ -26,8 +26,8 @@ decision below.
 
 ## Non-goals (for now)
 
-- Cosmetic filtering (element hiding, scriptlets). This needs HTML response rewriting and is
-  deferred until network filtering is solid.
+- Scriptlets and procedural cosmetic rules. (Element hiding was added on 2026-11-28; see
+  "Cosmetic filtering, stage 1" at the end.)
 - YouTube app ads (served in the same streams as the video; unreliable even with MITM).
 - App Store distribution. (TestFlight for the owner's own testers was added on 2026-11-28;
   see the README.)
@@ -1133,3 +1133,100 @@ earlier sections, this section wins.
   with pin learning, since other apps report to `graph.facebook.com`.
 - **A burst names its hosts.** The `silent refusals on <n> hosts within 10 s` line lists
   them, so that a log shows whether they are one app's.
+
+## Cosmetic filtering, stage 1: hiding (2026-11-28)
+
+Blocking a request leaves what was around it on the page: the frame an ad was in, a
+"disable your ad blocker" box, a cookie notice. The lists name those with cosmetic rules
+(`##selector`, `site.example##selector`, exceptions with `#@#`), which the engine used
+to skip. Stage 1 applies the ones that hide; scriptlets (`##+js(...)`, stage 2) and
+procedural rules and `:style()` (stage 3) are still skipped. Where this section disagrees
+with earlier sections, this section wins.
+
+- **The engine keeps cosmetic rules.** Lists are parsed with `RuleTypes::All`, and
+  adblock's `css-validation` feature checks every selector when the lists are compiled,
+  so a page is never handed one that could break out of its rule.
+  `FilterEngine::page_cosmetics(url)` gives a page's selectors (the rules for its site,
+  and the generic rules that are not keyed by one class or id), its exceptions and
+  whether a `$generichide` exception takes it out of generic hiding;
+  `FilterEngine::generic_selectors(classes, ids, exceptions)` gives the generic rules
+  keyed by a class or an id, of which a list has tens of thousands. `CompileReport` counts
+  the cosmetic rules. Measured with EasyList, EasyPrivacy, AdGuard Mobile Ads and the
+  cookie list below: 112,154 request rules and 54,657 cosmetic rules; `engine.dat` grows
+  from 4.8 MiB to 7.4 MiB, which is also what the tunnel holds in memory (the budget for
+  the engine is 8 MiB); a page's rules take about 0.2 ms to look up and are about 900
+  selectors, 26 KB of CSS.
+- **A built-in cookie list.** EasyList Cookie List (`fanboy-cookiemonster.txt`) joins the
+  built-in request lists: mostly cosmetic rules for cookie and consent notices. Notices
+  that only a click dismisses, or that lock scrolling, need stages 2 and 3.
+- **The proxy adds two elements to a page** (`crate::cosmetic`, `crate::inject`): a
+  stylesheet and a script, both served by the proxy itself under `/.tollgate/1/` on the
+  page's own origin. Requests under `/.tollgate/` are answered by the proxy and never
+  forwarded, whatever the settings, and are not counted or filtered as the page's
+  traffic.
+  - A page is the response to a request whose `Sec-Fetch-Dest` is `document`, `iframe` or
+    `frame` (so a browser's or a web view's navigation, never an app's API call), with
+    `GET` or `POST` and without `Range`, that turns out to be `text/html` with a body and
+    is not a download. Not when its host, or for a frame the host of the page around it,
+    is on the allowlist; not while less than 8 MiB of memory is available; not XHTML or
+    UTF-16.
+  - For such a request the proxy asks the server for `gzip` (or `identity` when the
+    client takes no gzip), since it can decode nothing else, decodes the body as it
+    streams (`crate::gunzip`, on miniz_oxide, 16 KiB of output at a time so that a small
+    body cannot unfold into a large allocation) and sends it on uncompressed: the client
+    is on the same device. A response in another encoding passes unchanged.
+    `Content-Length`, `Content-Encoding`, `Accept-Ranges` and digests of the body are
+    removed.
+  - The elements go right after the `<head>` tag, or, in a page without one, before its
+    first tag or text, where the HTML parser makes a head for them. Only the start of
+    the page is held back to find the place, at most 64 KiB; a page that does not show
+    it by then, or does not start with markup, passes unchanged. The addition is under
+    256 bytes and holds no URL, so a `<meta charset>` after it stays within the first
+    1024 bytes, where browsers look for it.
+  - `hide.css` holds the page's selectors, one rule each
+    (`selector{display:none!important}`), so one the browser does not know costs only
+    itself. A stylesheet in the head holds rendering back until it has loaded, so what
+    it hides never shows. The page is named by the request's `Referer`, which the link
+    asks for in full (`referrerpolicy="unsafe-url"`); without one, the rules of the
+    site's front page apply, which differ only by exceptions for single pages.
+  - `page.js` collects the classes and ids the page uses, as it loads and as it changes
+    (a `MutationObserver`), and posts the new ones to `selectors`, at most 2,000 of each
+    at a time; the answer is the generic rules they bring, which the script adds to a
+    constructed stylesheet (`adoptedStyleSheets`). It stops when the answer is not the
+    proxy's (the site is no longer filtered), after three failed requests, when the page
+    is exempt from generic rules, and after 40,000 names. What it posts stays on the
+    device.
+  - All three answers are `no-store`: the next page load gets the lists as they are
+    then.
+- **Content-Security-Policy.** A policy (`Content-Security-Policy` and `-Report-Only`,
+  each policy of each header) that would refuse the elements or the script's requests is
+  widened by exactly that (`crate::csp`): only `style-src-elem`, `script-src-elem` and
+  `connect-src` are touched, and where a wider directive decides (`style-src`,
+  `script-src`, `default-src`) the narrow one is added with its sources, so nothing else
+  it covers changes. The elements get in by a nonce, random for every page, which admits
+  nothing else; a directive that allows inline code with `'unsafe-inline'` gets `'self'`
+  instead, since a nonce would switch that off and break the page, and `'self'` gives
+  away nothing where inline code may already do anything. The script's requests get
+  `'self'` in `connect-src`. A `304` gets the same treatment, because a browser may take
+  its headers for the page it has cached. A policy in a `<meta>` element is not changed;
+  the elements come before it in the page, so they load, but it can refuse the script's
+  requests, and then only `hide.css` applies.
+- **Body errors.** A body the proxy changes can fail in the proxy (damaged gzip), so
+  bodies now carry `Box<dyn Error + Send + Sync>` instead of `hyper::Error`. A forwarded
+  body's hyper error is boxed as it is, so a stream reset still reaches the client with
+  the server's reason.
+- **Settings.** `cosmetic_filtering` in the config (default true; "Hide page elements"
+  under Settings, Blocking) switches the additions off; a change restarts the tunnel like
+  any other. An allowed site gets nothing hidden. Home shows "Pages filtered"
+  (`Stats.cosmetic_pages`: pages that got the elements), and a problem report has the
+  setting and the counter.
+- **Not covered.** Pages over plain `http://` (browsers send no `Sec-Fetch-Dest` there);
+  pages a service worker builds from files it fetched itself; hosts that are passed
+  through. A page a browser cached with the elements keeps asking for them: with
+  filtering off the requests reach the site, which answers `404`, and the script stops at
+  the first such answer.
+- **Checked in a browser.** `tooling/scripts/browser-check.sh` loads a fixture page
+  through the proxy in Chromium (`core/crates/mitm/tests/browser.rs` serves it), without a
+  policy and with five kinds of policy as a header and two as `<meta>`, and checks which
+  elements end up hidden, that the page's own script still runs and that the policy
+  refused nothing. Safari is checked on the device.

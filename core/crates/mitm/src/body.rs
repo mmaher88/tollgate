@@ -6,12 +6,21 @@ use std::task::{Context, Poll};
 use bytes::Bytes;
 use http_body_util::combinators::UnsyncBoxBody;
 use http_body_util::{BodyExt, Empty, Full};
-use hyper::body::{Frame, SizeHint};
+use hyper::body::{Frame, Incoming, SizeHint};
 use hyper::header::{ACCESS_CONTROL_ALLOW_ORIGIN, CACHE_CONTROL, CONTENT_TYPE, HeaderValue};
 use hyper::{Response, StatusCode};
 
+/// Why a body ended early: hyper's error for a body that is forwarded, or the proxy's own
+/// for one it changes on the way (see `crate::inject`).
+pub(crate) type BodyError = Box<dyn std::error::Error + Send + Sync>;
+
 /// Every body the proxy sends or forwards.
-pub(crate) type Body = UnsyncBoxBody<Bytes, hyper::Error>;
+pub(crate) type Body = UnsyncBoxBody<Bytes, BodyError>;
+
+/// A body as hyper received it, to forward.
+pub(crate) fn incoming(body: Incoming) -> Body {
+    body.map_err(BodyError::from).boxed_unsync()
+}
 
 pub(crate) fn empty() -> Body {
     Empty::<Bytes>::new()
