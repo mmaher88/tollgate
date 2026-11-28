@@ -95,6 +95,7 @@ fn default_lists_expand_in_place() {
             ListKind::Url,
             ListKind::Url,
             ListKind::Url,
+            ListKind::TrustedUrl,
             ListKind::Url,
             ListKind::TrustedUrl,
             ListKind::Dns,

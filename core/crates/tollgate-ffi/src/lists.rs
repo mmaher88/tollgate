@@ -62,7 +62,8 @@ pub enum ListFormat {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
 pub enum ListTarget {
     /// Rules for the proxy (`engine.dat`), which block requests by URL and say what to hide
-    /// on pages: EasyList, EasyPrivacy, AdGuard Mobile Ads, EasyList Cookie List.
+    /// and run on pages: EasyList, EasyPrivacy, AdGuard Mobile Ads, uBlock Origin's lists,
+    /// EasyList Cookie List.
     Url,
     /// Host names for the DNS blocklist (`domains.bin`): the AdGuard DNS filter, HaGeZi
     /// Multi LIGHT and OISD small in adblock syntax, StevenBlack hosts and other hosts

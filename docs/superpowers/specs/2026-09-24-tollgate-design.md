@@ -1290,7 +1290,7 @@ Where this section disagrees with earlier sections, this section wins.
   the engine, a figure that was the top of what the network rules alone took when it was
   set (5.8 to 8 MiB), so the Rust total is about 29 MiB instead of 28, against the
   35 MiB target and the 50 MiB at which iOS ends the tunnel. With uBlock filters as
-  well, which is not built in: 9.4 MiB, 10.2 MiB and 10.8 MiB.
+  well (built in since the section after stage 3): 9.4 MiB, 10.2 MiB and 10.8 MiB.
 - **A second cookie list.** uBlock filters – Cookie Notices joins the built-in lists,
   trusted: 0.3 MiB more in `engine.dat`. It is what
   answers the notices that hiding cannot remove. Its rules choose the answer: a consent
@@ -1339,3 +1339,38 @@ sections, this section wins.
 - **Checked in a browser.** The fixture page of `tooling/scripts/browser-check.sh` has an
   element for each operator and each action, one of them added after the page loaded,
   and the check runs under every Content-Security-Policy of the fixture.
+
+## Threads, and uBlock filters built in (2026-11-28)
+
+From the second problem report sent from the app (build 58): the Threads app did not
+work. Where this section disagrees with earlier sections, this section wins.
+
+- **An app that pins several hosts at once is never learned.** The report's log has, eleven
+  times in eight and a half hours, `silent refusals on 4 hosts within 10 s` naming
+  Instagram's API hosts (`gateway.`, `graph.`, `i.` and `test-gateway.instagram.com`,
+  once `i-fallback.`), which the Threads app uses too, and 4,580 silent refusals in all.
+  The apps open these hosts together and hang up on Tollgate's certificate for each, so
+  every refusal was part of a burst, which the policy takes for a common cause and
+  learns nothing from: once two of the hosts were learned and taken back at once.
+  The five hosts join the `SilentRefusers` group, as the X app's did, and
+  `*.cdninstagram.com`, the apps' media hosts, joins `LearnedPins` (the log learned
+  `scontent.cdninstagram.com` after `BadCertificate`). `www.instagram.com`, the site in
+  a browser, stays filtered. With the five passed through, another host the apps pin is
+  refused by itself and learned by the ordinary rules. The burst rule is unchanged: the
+  same log shows it taking back a pin for a host of the ChatGPT app, which hangs up on
+  several hosts at once and completes its handshakes a moment later, so does not pin.
+  Which it is, a pinning app or a common cause, shows in the hosts the burst line names.
+- **uBlock filters is a built-in list**, trusted, from `filters.min.txt`: `filters.txt`
+  pulls its parts in with `!#include`, which the app does not follow, and would bring a
+  quarter of the rules. It is the list with most of the scriptlet rules (9,657, of which
+  the scriptlets cover 95%). `engine.dat` is 9.4 MiB with it.
+- **What the engine costs on the phone.** The report gives the first figures from the
+  device with cosmetic rules: right after the tunnel started, 41.1 MB were available
+  with the 7.7 MiB `engine.dat` of build 58, against 44.3 to 44.4 MB with the 4.6 MiB
+  one of the builds before, so the engine costs about the size of its file there, and
+  uBlock filters about 1.8 MB more. After five and a half hours of use 34.2 MB were
+  available. The tunnel stops intercepting new connections under 8 MiB.
+- **Checked against the lists.** For every site that a scriptlet rule, a procedural rule
+  or a rule with an action names in the six request lists (27,812 sites), the script and
+  the rules a page would get parse as JavaScript; 495 of those pages, the best known sites
+  among them, were run in Chromium with their scripts and threw nothing.

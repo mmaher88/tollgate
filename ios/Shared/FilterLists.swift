@@ -38,6 +38,14 @@ enum FilterLists {
             id: "adguard-mobile", name: "AdGuard Mobile Ads",
             url: URL(string: "https://filters.adtidy.org/extension/ublock/filters/11.txt")!,
             format: .adblock, target: .url),
+        // uBlock Origin's own list: what the lists above miss or break, and most of the
+        // scriptlet rules there are, against pages that refuse to show themselves to an ad
+        // blocker. About 1.9 MB of text and 1.8 MB more in engine.dat. The flattened file:
+        // filters.txt pulls its parts in with !#include, which the app does not follow.
+        FilterList(
+            id: "ublock-filters", name: "uBlock filters",
+            url: URL(string: "https://ublockorigin.github.io/uAssets/filters/filters.min.txt")!,
+            format: .adblock, target: .url, trusted: true),
         // Cookie and consent notices: mostly cosmetic rules, which hide the notice on the
         // page, and some request rules for the scripts that show one. About 900 KB of
         // text and 1 MB more in engine.dat.

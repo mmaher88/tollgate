@@ -43,8 +43,8 @@ pub enum Command {
     Help,
 }
 
-/// The lists the app ships with: five URL lists, then four DNS lists.
-pub const DEFAULT_LISTS: [(ListKind, &str); 9] = [
+/// The lists the app ships with: six URL lists, then four DNS lists.
+pub const DEFAULT_LISTS: [(ListKind, &str); 10] = [
     (ListKind::Url, "https://easylist.to/easylist/easylist.txt"),
     (
         ListKind::Url,
@@ -53,6 +53,10 @@ pub const DEFAULT_LISTS: [(ListKind, &str); 9] = [
     (
         ListKind::Url,
         "https://filters.adtidy.org/extension/ublock/filters/11.txt",
+    ),
+    (
+        ListKind::TrustedUrl,
+        "https://ublockorigin.github.io/uAssets/filters/filters.min.txt",
     ),
     (
         ListKind::Url,
@@ -100,9 +104,10 @@ Options:
   --exempting-dns-list SRC
                      like --dns-list, without its blocks of hosts of sensitive
                      services and banks (the app's bundled passthrough groups)
-  --default-lists    EasyList, EasyPrivacy, AdGuard Mobile Ads, EasyList Cookie List,
-                     uBlock filters - Cookie Notices, AdGuard DNS filter, StevenBlack
-                     hosts, HaGeZi Multi LIGHT and OISD small, downloaded
+  --default-lists    EasyList, EasyPrivacy, AdGuard Mobile Ads, uBlock filters,
+                     EasyList Cookie List, uBlock filters - Cookie Notices, AdGuard DNS
+                     filter, StevenBlack hosts, HaGeZi Multi LIGHT and OISD small,
+                     downloaded
   --dns ADDR         UDP address of the DNS responder (default: 127.0.0.1:5353)
   --proxy ADDR       TCP address of the proxy (default: 127.0.0.1:8080)
   -h, --help         this text
