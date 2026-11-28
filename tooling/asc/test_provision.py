@@ -92,3 +92,37 @@ def test_asc_settings_fill_from_file_and_env_wins(tmp_path):
 def test_asc_settings_without_file_uses_env_only(tmp_path):
     settings = provision.asc_settings({"ASC_KEY_ID": "K", "OTHER": "x"}, tmp_path / "missing.env")
     assert settings == {"ASC_KEY_ID": "K"}
+
+
+def test_p12_carries_the_given_name():
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    der = self_signed(key).public_bytes(serialization.Encoding.DER)
+    blob = provision.make_p12(key, der, "s3cret", provision.DISTRIBUTION.p12_name)
+    assert pkcs12.load_pkcs12(blob, b"s3cret").cert.friendly_name == b"Tollgate Distribution"
+
+
+def test_development_profile_request_lists_devices():
+    body = provision.profile_request("Tollgate App Dev", "IOS_APP_DEVELOPMENT", "BUNDLE", "CERT", ["D1", "D2"])
+    assert body["data"]["attributes"] == {"name": "Tollgate App Dev", "profileType": "IOS_APP_DEVELOPMENT"}
+    relationships = body["data"]["relationships"]
+    assert relationships["bundleId"]["data"] == {"type": "bundleIds", "id": "BUNDLE"}
+    assert relationships["certificates"]["data"] == [{"type": "certificates", "id": "CERT"}]
+    assert relationships["devices"]["data"] == [{"type": "devices", "id": "D1"}, {"type": "devices", "id": "D2"}]
+
+
+def test_app_store_profile_request_has_no_devices():
+    body = provision.profile_request("Tollgate App Store", "IOS_APP_STORE", "BUNDLE", "CERT", [])
+    assert body["data"]["attributes"]["profileType"] == "IOS_APP_STORE"
+    assert set(body["data"]["relationships"]) == {"bundleId", "certificates"}
+
+
+def test_distribution_assets_do_not_replace_development_ones():
+    dev, dist = provision.DEVELOPMENT, provision.DISTRIBUTION
+    assert dev.state_key != dist.state_key
+    assert dev.prefix != dist.prefix
+    assert not {out for _, _, out in dev.profiles} & {out for _, _, out in dist.profiles}
+    cfg = provision.load_config(provision.ROOT / "tooling" / "config.env")
+    names = [cfg[name_key] for signing in (dev, dist) for _, name_key, _ in signing.profiles]
+    assert len(set(names)) == 4
+    # The same two App IDs either way.
+    assert [cfg[key] for key, _, _ in dev.profiles] == [cfg[key] for key, _, _ in dist.profiles]

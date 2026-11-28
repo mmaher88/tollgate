@@ -7,7 +7,8 @@ certificate, so full URL rules (EasyList, uBlock Origin and AdGuard syntax) appl
 web views and third-party apps.
 
 It is not distributed through the App Store. It is built and signed by GitHub Actions with
-the owner's Apple Developer account and installed from a Linux workstation.
+the owner's Apple Developer account, and either installed from a Linux workstation or
+uploaded to TestFlight for the owner's own testers.
 
 Status: M3. The tunnel runs the Rust core (DNS blocking with DNS over HTTPS, and HTTPS
 filtering through a local proxy once the certificate is trusted). The app downloads,
@@ -30,7 +31,8 @@ sites, never-filtered hosts and learned certificate pins. The core is verified o
 - `.github/workflows/ios.yml`: on an Apple silicon runner, cross-compiles the Rust core for
   `aarch64-apple-ios`, generates the Swift bindings, generates the project, archives, signs
   and uploads `Tollgate.ipa` as a workflow artifact. Without signing secrets (for example on
-  pull requests from forks) it only checks that everything compiles.
+  pull requests from forks) it only checks that everything compiles. A push to `main` is
+  also signed for distribution and uploaded to [TestFlight](#testflight).
 - Identifiers (bundle IDs, App Group, profile names) live in `tooling/config.env` only.
 
 ## One-time signing setup
@@ -86,6 +88,52 @@ filtering. `tooling/scripts/logs.sh` streams the app, the tunnel and the Rust co
 
 To try the core on Linux without a phone, run `devproxy` (see
 [docs/experiments/m1-devproxy.md](docs/experiments/m1-devproxy.md)).
+
+## TestFlight
+
+A push to `main` is also uploaded to TestFlight, and so is a manual run that asks for it:
+
+```bash
+gh workflow run ios.yml --repo mmaher88/tollgate --ref <branch> -f testflight=true
+```
+
+CI signs the archive it already built a second time, with an Apple Distribution certificate
+and App Store profiles, and uploads it with `altool`. Apple processes a build for a few
+minutes before it shows up in TestFlight. The build number is the run number, as in the
+development build, so App Store Connect refuses the upload of a re-run of a run that already
+uploaded; start a new run instead.
+
+One-time setup, after the signing setup above:
+
+1. In App Store Connect, Apps, add a new iOS app with the app's bundle ID from
+   `tooling/config.env`. The API cannot create it. The name has to be unique on the App
+   Store, so "Tollgate" alone may be taken.
+2. In Users and Access, Integrations, create a second Team API key with the Developer role.
+   CI uploads with it, so the Admin key stays on the workstation. Add it to
+   `~/.config/tollgate/asc.env`:
+
+   ```bash
+   ASC_UPLOAD_KEY_ID="YYYY"
+   ASC_UPLOAD_KEY_PATH="~/.config/tollgate/AuthKey_YYYY.p8"
+   ```
+3. `tooling/asc/provision.py testflight` creates the Apple Distribution certificate and the
+   App Store profiles, and says whether the app from step 1 exists.
+4. `tooling/asc/push-secrets.sh` stores them and the upload key as repository secrets.
+   Until it has, a push to `main` skips the upload.
+5. After the first upload, in App Store Connect, TestFlight, create an internal testing
+   group with automatic distribution and add yourself, then accept the invitation in the
+   TestFlight app on the iPhone.
+
+Things to know:
+
+- Internal testers are members of the App Store Connect team and get builds without a
+  review. External testers need Apple's beta review.
+- Each build waits in App Store Connect as "Missing Compliance" until its encryption
+  question is answered, because `ios/project.yml` does not set
+  `ITSAppUsesNonExemptEncryption`.
+- A TestFlight build stops working 90 days after its upload.
+- The certificate and the profiles last a year. `provision.py testflight` and
+  `push-secrets.sh` replace them.
 
 ## License
 

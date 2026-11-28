@@ -29,7 +29,8 @@ decision below.
 - Cosmetic filtering (element hiding, scriptlets). This needs HTML response rewriting and is
   deferred until network filtering is solid.
 - YouTube app ads (served in the same streams as the video; unreliable even with MITM).
-- App Store or TestFlight distribution.
+- App Store distribution. (TestFlight for the owner's own testers was added on 2026-11-28;
+  see the README.)
 - Traffic from apps that bypass the system proxy (custom network stacks) beyond DNS-level
   blocking. Experiment E7 measures this gap; a userspace TCP stack is phase 2 only if it
   matters.

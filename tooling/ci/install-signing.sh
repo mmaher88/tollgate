@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Imports the development certificate into a temporary keychain and installs the
-# provisioning profiles. Runs on the macOS CI runner only.
+# provisioning profiles. With DIST_CERT_P12_BASE64 set, also imports the distribution
+# certificate and installs the App Store profiles, for a build that goes to TestFlight.
+# Runs on the macOS CI runner only.
 set -euo pipefail
 
 : "${DEV_CERT_P12_BASE64:?}" "${DEV_CERT_P12_PASSWORD:?}" "${APP_PROFILE_BASE64:?}" "${TUNNEL_PROFILE_BASE64:?}" "${RUNNER_TEMP:?}"
@@ -17,6 +19,12 @@ security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
 security import "$RUNNER_TEMP/AppleWWDRCAG3.cer" -k "$KEYCHAIN" -t cert -f x509 -A || true
 security import "$RUNNER_TEMP/dev-cert.p12" -k "$KEYCHAIN" -P "$DEV_CERT_P12_PASSWORD" -f pkcs12 -A \
     -T /usr/bin/codesign -T /usr/bin/security
+if [ -n "${DIST_CERT_P12_BASE64:-}" ]; then
+    : "${DIST_CERT_P12_PASSWORD:?}" "${APP_STORE_PROFILE_BASE64:?}" "${TUNNEL_STORE_PROFILE_BASE64:?}"
+    echo "$DIST_CERT_P12_BASE64" | base64 --decode > "$RUNNER_TEMP/dist-cert.p12"
+    security import "$RUNNER_TEMP/dist-cert.p12" -k "$KEYCHAIN" -P "$DIST_CERT_P12_PASSWORD" -f pkcs12 -A \
+        -T /usr/bin/codesign -T /usr/bin/security
+fi
 security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN" > /dev/null
 # Put the temporary keychain first in the search list, keep the existing ones.
 # shellcheck disable=SC2046
@@ -37,5 +45,9 @@ install_profile() {
 }
 install_profile "$APP_PROFILE_BASE64"
 install_profile "$TUNNEL_PROFILE_BASE64"
+if [ -n "${DIST_CERT_P12_BASE64:-}" ]; then
+    install_profile "$APP_STORE_PROFILE_BASE64"
+    install_profile "$TUNNEL_STORE_PROFILE_BASE64"
+fi
 
 echo "SIGNING_KEYCHAIN=$KEYCHAIN" >> "$GITHUB_ENV"
