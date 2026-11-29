@@ -250,6 +250,10 @@ fn passthrough_secs(level: u8) -> u64 {
     }
 }
 
+// The times as [`passthrough_time`] words them.
+const _: () = assert!(GRACE_SECS == 60 && SHORT_PIN_SECS == 24 * 3600);
+const _: () = assert!(PIN_LIFETIME_SECS == 30 * 24 * 3600);
+
 /// [`passthrough_secs`] for a log line.
 fn passthrough_time(level: u8) -> &'static str {
     match level {
