@@ -21,7 +21,7 @@
 //!   Pin learning learns such a host only once the refusals repeat in several different
 //!   seconds and nothing has trusted us for it lately, or once they flood it (see
 //!   `Policy::record_silent_refusal`), so each of the app's hosts would fail a few times
-//!   first, and none would be learned while the app refuses on many hosts at once.
+//!   first, and none would be learned while the app refuses on hosts of many sites at once.
 //! - Microsoft Intune, Entra ID and Enterprise SSO plug-in hosts that Microsoft says must not
 //!   be TLS-inspected. Most of them authenticate the device or the user with a client
 //!   certificate, which an intercepting proxy cannot pass on. A server that asks for the
@@ -295,8 +295,20 @@ static SILENT_REFUSERS: &[&str] = &[
     // learned. Only the hosts in the log: www.instagram.com, the site in a browser, stays
     // filtered, and with these passed through, another host the apps pin is refused by
     // itself and learned.
-    "*.twimg.com", "*.twitter.com", "*.x.com", "gateway.instagram.com", "graph.instagram.com",
-    "i-fallback.instagram.com", "i.instagram.com", "test-gateway.instagram.com",
+    // The ChatGPT app's hosts. Device log of 2026-11-29 (a problem report from build 59,
+    // "Chatgpt not working", iOS 27.2.1): "learned certificate pin for ios.chat.openai.com
+    // after 3 silent refusals", and eight seconds later "silent refusals on 4 hosts within
+    // 10 s (ab.chatgpt.com, auth.openai.com, ios.chat.openai.com, persistent.oaistatic.com)
+    // have a common cause", which took the pin back; two minutes later 14 more refusals
+    // of ios.chat.openai.com within 3 seconds. The log of the day before shows the same,
+    // the pin learned and taken back eight seconds later. A burst is counted in sites
+    // since then (see `SILENT_BURST_SITES`), so the app's hosts would be learned, but only
+    // after it had failed a few times, and again each time the pins expire. Only the hosts
+    // in the log: chatgpt.com, the site in a browser, stays filtered.
+    "*.twimg.com", "*.twitter.com", "*.x.com", "ab.chatgpt.com", "auth.openai.com",
+    "gateway.instagram.com", "graph.instagram.com", "i-fallback.instagram.com",
+    "i.instagram.com", "ios.chat.openai.com", "persistent.oaistatic.com",
+    "test-gateway.instagram.com",
 ];
 
 #[rustfmt::skip]
