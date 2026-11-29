@@ -4,7 +4,7 @@
 
 use tollgate_policy::{
     Config, Decision, PassthroughReason, Policy, REJECTION_WINDOW_SECS, RejectionKind,
-    SILENT_BURST_HOSTS, SILENT_BURST_SECS, SILENT_FLOOD_RATIO, SILENT_FLOOD_SECONDS,
+    SILENT_BURST_SECS, SILENT_BURST_SITES, SILENT_FLOOD_RATIO, SILENT_FLOOD_SECONDS,
     SILENT_FLOOD_SECS, SILENT_HELD_BACK_LOG_SECS, SILENT_RECENT_SECS, SILENT_REFUSALS,
     SILENT_SUPPRESS_SECS,
 };
@@ -35,7 +35,7 @@ fn the_rule_is_three_refusals_in_different_seconds_within_ten_minutes() {
     assert_eq!(SILENT_REFUSALS, 3);
     assert_eq!(REJECTION_WINDOW_SECS, 600);
     assert_eq!(SILENT_RECENT_SECS, 60);
-    assert_eq!(SILENT_BURST_HOSTS, 4);
+    assert_eq!(SILENT_BURST_SITES, 4);
     assert_eq!(SILENT_BURST_SECS, 10);
     assert_eq!(SILENT_SUPPRESS_SECS, 60);
     assert_eq!(SILENT_FLOOD_SECS, 60);
@@ -211,6 +211,136 @@ fn refusals_on_many_hosts_at_once_are_a_burst_and_teach_nothing() {
     let after = T0 + 4 + SILENT_SUPPRESS_SECS;
     silent_pin(&p, "a.example", after);
     assert_eq!(hosts(&p), ["a.example"]);
+}
+
+#[test]
+fn a_burst_is_counted_in_sites_not_hosts() {
+    // Like Instagram's API hosts, which the Instagram and Threads apps open together and
+    // hang up on (device log of 2026-11-28; the real ones are bundled): one site, however
+    // many hosts.
+    let p = policy();
+    let api = [
+        "gateway.photos.example",
+        "graph.photos.example",
+        "i-fallback.photos.example",
+        "i.photos.example",
+        "test-gateway.photos.example",
+    ];
+    for second in 0..2 {
+        for host in api {
+            assert!(!p.record_silent_refusal(host, T0 + second));
+        }
+    }
+    for host in api {
+        assert!(p.record_silent_refusal(host, T0 + 2));
+    }
+    assert_eq!(hosts(&p), api);
+}
+
+#[test]
+fn the_chatgpt_app_timeline_learns_its_hosts() {
+    // The ChatGPT app on 2026-11-29, from the device log (under other names, the real
+    // ones being bundled since): its API host was learned after three refusals, and eight
+    // seconds later refusals had hit four of its hosts within ten seconds, which took the
+    // pin back while the rule counted hosts. They are on three sites.
+    let p = policy();
+    silent_pin(&p, "ios.chat.assistant.example", T0);
+    for host in [
+        "ab.assistant-app.example",
+        "auth.assistant.example",
+        "persistent.assistant-static.example",
+    ] {
+        assert!(!p.record_silent_refusal(host, T0 + 8));
+    }
+    assert!(!p.record_silent_refusal("ios.chat.assistant.example", T0 + 8));
+    assert!(pinned(&p, "ios.chat.assistant.example", T0 + 9));
+    // The others are learned by the ordinary rule the next two times they are refused.
+    for host in [
+        "ab.assistant-app.example",
+        "auth.assistant.example",
+        "persistent.assistant-static.example",
+    ] {
+        assert!(!p.record_silent_refusal(host, T0 + 9));
+        assert!(p.record_silent_refusal(host, T0 + 10));
+    }
+    assert_eq!(
+        hosts(&p),
+        [
+            "ab.assistant-app.example",
+            "auth.assistant.example",
+            "ios.chat.assistant.example",
+            "persistent.assistant-static.example"
+        ]
+    );
+}
+
+#[test]
+fn a_host_of_a_fourth_site_makes_it_a_burst() {
+    // The same, with a host of one more site refused in those ten seconds: a common cause.
+    let p = policy();
+    silent_pin(&p, "ios.chat.assistant.example", T0);
+    for host in [
+        "ab.assistant-app.example",
+        "auth.assistant.example",
+        "persistent.assistant-static.example",
+    ] {
+        assert!(!p.record_silent_refusal(host, T0 + 8));
+    }
+    assert!(pinned(&p, "ios.chat.assistant.example", T0 + 8));
+    assert!(!p.record_silent_refusal("www.news.example", T0 + 9));
+    assert!(hosts(&p).is_empty());
+    // Suppressed for a minute from the last refusal of the burst, then learned as usual.
+    for second in 10..13 {
+        assert!(!p.record_silent_refusal("auth.assistant.example", T0 + second));
+    }
+    silent_pin(
+        &p,
+        "auth.assistant.example",
+        T0 + 12 + SILENT_SUPPRESS_SECS + 1,
+    );
+}
+
+#[test]
+fn sites_follow_the_public_suffix_list() {
+    // Four hosts under a suffix where anyone registers names are four sites: under a
+    // country's second level, and under a provider's domain that the list names.
+    for unrelated in [
+        [
+            "www.one.co.uk",
+            "www.two.co.uk",
+            "www.three.co.uk",
+            "www.four.co.uk",
+        ],
+        [
+            "one.github.io",
+            "two.github.io",
+            "three.github.io",
+            "four.github.io",
+        ],
+    ] {
+        let p = policy();
+        for second in 0..3 {
+            for host in unrelated {
+                assert!(!p.record_silent_refusal(host, T0 + second), "{host}");
+            }
+        }
+        assert!(hosts(&p).is_empty());
+    }
+    // An IP address is a site of its own, whatever its last numbers.
+    let p = policy();
+    for second in 0..3 {
+        for host in ["192.0.2.1", "198.51.100.1", "203.0.113.1", "[2001:db8::1]"] {
+            assert!(!p.record_silent_refusal(host, T0 + second), "{host}");
+        }
+    }
+    assert!(hosts(&p).is_empty());
+    // Hosts that differ only in case or a trailing dot are one host of one site.
+    let p = policy();
+    for host in ["a.example", "B.Example", "c.example."] {
+        assert!(!p.record_silent_refusal(host, T0));
+    }
+    assert!(!p.record_silent_refusal("A.EXAMPLE.", T0 + 1));
+    assert!(p.record_silent_refusal("a.example", T0 + 2));
 }
 
 #[test]

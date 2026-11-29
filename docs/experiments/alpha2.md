@@ -332,7 +332,8 @@ the connection during the handshake. Tollgate now counts that as a silent refusa
 of it come in three different seconds within 10 minutes, unless a client completed a
 handshake for that host in the last 10 minutes, or refusals hit four or more hosts within
 10 s (a common cause such as a network change, which also takes back pins learned from
-refusals in that time).
+refusals in that time). Since 2026-11-29 that is hosts of four or more sites (registrable
+domains), and the log line reads `silent refusals on <n> hosts of <m> sites within 10 s`.
 
 1. HTTPS filtering on, Connectivity Assist off. Note Diagnostics, Certificate rejections
    and Silent certificate refusals, and the hosts under Settings, Learned certificate pins.

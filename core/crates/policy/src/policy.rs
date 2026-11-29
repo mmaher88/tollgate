@@ -84,13 +84,19 @@ pub const SILENT_HELD_BACK_LOG_SECS: u64 = 5 * 60;
 /// the network path changes (see [`Policy::on_network_change`]), since clients hang up the
 /// connections they were setting up then.
 pub const SILENT_RECENT_SECS: u64 = 60;
-/// Silent refusals on this many different hosts within [`SILENT_BURST_SECS`] have a common
-/// cause rather than pinning apps: a network change, the device sleeping, a browser's
-/// connections losing a race all at once, or the Tollgate certificate no longer being
-/// trusted. A pinning app refuses on a few hosts (the X app on three within 10 seconds,
-/// one of them after it had trusted our certificate for that host).
-pub const SILENT_BURST_HOSTS: usize = 4;
-/// See [`SILENT_BURST_HOSTS`].
+/// Silent refusals on hosts of this many different sites within [`SILENT_BURST_SECS`] have
+/// a common cause rather than pinning apps: a network change, the device sleeping, a
+/// browser's connections losing a race all at once, or the Tollgate certificate no longer
+/// being trusted. Sites are counted (see [`site`]), not hosts: an app that pins opens
+/// several of its hosts at once, most of them under one or two domains of its maker, while
+/// a common cause hits whatever was connecting. In the device logs of 2026-11-28 and
+/// 2026-11-29 refusals hit 4 hosts within 10 seconds 16 times, each time a pinning app's
+/// and never on more than 3 sites (13 times Facebook's or Instagram's API hosts, on 1 site
+/// or with one host of another's; 3 times the ChatGPT app's, on 3 sites). Counted by host,
+/// as they were then, each was taken for a common cause, and none of those hosts could be
+/// learned.
+pub const SILENT_BURST_SITES: usize = 4;
+/// See [`SILENT_BURST_SITES`].
 pub const SILENT_BURST_SECS: u64 = 10;
 /// After a burst of silent refusals, silent refusals teach nothing for this long; each
 /// further burst starts it again.
@@ -176,6 +182,17 @@ fn lookup_key(host: &str) -> String {
         .and_then(|h| h.strip_suffix(']'))
         .unwrap_or(host);
     host.to_ascii_lowercase()
+}
+
+/// The site a host (a [`lookup_key`]) belongs to: its registrable domain, the name one
+/// label below its suffix in the Public Suffix List (`instagram.com` for
+/// `gateway.instagram.com`, `example.co.uk` for `www.example.co.uk`). An IP address, and a
+/// name with nothing below a suffix, is a site of its own.
+fn site(host: &str) -> &str {
+    if host.parse::<std::net::IpAddr>().is_ok() {
+        return host;
+    }
+    psl::domain_str(host).unwrap_or(host)
 }
 
 /// A time recorded up to this far in the future still counts; one further ahead was taken
@@ -324,7 +341,8 @@ impl Learning {
     }
 
     /// Notes a silent refusal of `host` at `now` for burst detection. Returns how many
-    /// different hosts were refused silently within [`SILENT_BURST_SECS`], this one included.
+    /// different sites the hosts refused silently within [`SILENT_BURST_SECS`] belong to,
+    /// this one's included.
     fn note_silent_host(&mut self, host: &str, now: u64) -> usize {
         self.silent_hosts
             .retain(|_, at| within(*at, now, SILENT_BURST_SECS));
@@ -332,7 +350,8 @@ impl Learning {
             make_room(&mut self.silent_hosts, |_| true, |at| *at);
         }
         self.silent_hosts.insert(host.to_string(), now);
-        self.silent_hosts.len()
+        let sites: HashSet<&str> = self.silent_hosts.keys().map(|host| site(host)).collect();
+        sites.len()
     }
 
     /// Counts a silent refusal of `host` at `now` toward a flood. Returns the host's
@@ -424,11 +443,13 @@ impl Learning {
             // unrelated ones (a common cause).
             let mut hosts: Vec<&str> = self.silent_hosts.keys().map(String::as_str).collect();
             hosts.sort_unstable();
+            let sites: HashSet<&str> = hosts.iter().map(|host| site(host)).collect();
             log::info!(
-                "silent refusals on {} hosts within {SILENT_BURST_SECS} s ({}) have a common \
-                 cause: took back {taken_back} certificate pins learned from silent refusals, \
-                 learning nothing from them for {SILENT_SUPPRESS_SECS} s",
+                "silent refusals on {} hosts of {} sites within {SILENT_BURST_SECS} s ({}) have \
+                 a common cause: took back {taken_back} certificate pins learned from silent \
+                 refusals, learning nothing from them for {SILENT_SUPPRESS_SECS} s",
                 hosts.len(),
+                sites.len(),
                 hosts.join(", ")
             );
         }
@@ -647,8 +668,8 @@ impl Policy {
     ///   with clients that trust us refuses every retry. Refusals the guard holds back are
     ///   logged at info level with the host and the counts (see
     ///   [`SILENT_HELD_BACK_LOG_SECS`]);
-    /// - and none from a burst: when refusals hit [`SILENT_BURST_HOSTS`] different hosts
-    ///   within [`SILENT_BURST_SECS`], the pending refusals and those counted for a flood
+    /// - and none from a burst: when refusals hit hosts of [`SILENT_BURST_SITES`] different
+    ///   sites within [`SILENT_BURST_SECS`], the pending refusals and those counted for a flood
     ///   are forgotten, the pins learned from silent refusals within that window are taken
     ///   back (other pins are kept), and silent refusals teach nothing for
     ///   [`SILENT_SUPPRESS_SECS`], counted again from every refusal while the burst lasts.
@@ -668,7 +689,7 @@ impl Policy {
         if learning.pins.contains_key(&key) {
             return false;
         }
-        if learning.note_silent_host(&key, now) >= SILENT_BURST_HOSTS {
+        if learning.note_silent_host(&key, now) >= SILENT_BURST_SITES {
             learning.silent_burst(now);
             return false;
         }

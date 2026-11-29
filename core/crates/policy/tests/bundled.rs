@@ -23,7 +23,7 @@ fn the_groups_make_up_the_bundled_list_in_order() {
         .collect();
     assert_eq!(joined, bundled_passthrough());
     let sizes = BundledGroup::ALL.map(|group| group.patterns().len());
-    assert_eq!(sizes, [24, 183, 423, 8, 6, 6, 3, 4]);
+    assert_eq!(sizes, [24, 183, 423, 12, 6, 6, 3, 4]);
 }
 
 #[test]
@@ -48,6 +48,7 @@ fn each_host_falls_in_the_group_of_its_source() {
         (BundledGroup::SilentRefusers, "api.x.com"),
         (BundledGroup::SilentRefusers, "i.instagram.com"),
         (BundledGroup::SilentRefusers, "test-gateway.instagram.com"),
+        (BundledGroup::SilentRefusers, "ios.chat.openai.com"),
         (BundledGroup::DeviceManagement, "i.manage.microsoft.com"),
         (BundledGroup::DeclaredPins, "api.atlassian.com"),
         (BundledGroup::ReportedPins, "mmg.whatsapp.net"),
@@ -83,7 +84,7 @@ fn every_entry_is_a_canonical_pattern() {
 fn entries_are_unique_and_the_snapshot_is_complete() {
     let unique: HashSet<&str> = bundled_passthrough().iter().copied().collect();
     assert_eq!(unique.len(), bundled_passthrough().len());
-    assert_eq!(bundled_passthrough().len(), 657);
+    assert_eq!(bundled_passthrough().len(), 661);
 }
 
 #[test]
@@ -132,6 +133,11 @@ fn covers_apps_that_refuse_our_certificate_silently() {
         "api.twitter.com",
         "pbs.twimg.com",
         "video.twimg.com",
+        // The ChatGPT app's, from the device log of 2026-11-29.
+        "ab.chatgpt.com",
+        "auth.openai.com",
+        "ios.chat.openai.com",
+        "persistent.oaistatic.com",
     ] {
         assert!(bundled_matches(host), "{host}");
     }
@@ -216,6 +222,12 @@ fn leaves_ordinary_hosts_alone() {
         "www.instagram.com",
         "instagram.com",
         "www.threads.com",
+        "chatgpt.com",
+        "www.chatgpt.com",
+        "openai.com",
+        "api.openai.com",
+        "platform.openai.com",
+        "cdn.oaistatic.com",
         "connect.facebook.net",
         "fbcdn.net",
         "googlehomefoyer-pa.googleapis.com",

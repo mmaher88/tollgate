@@ -1356,10 +1356,10 @@ work. Where this section disagrees with earlier sections, this section wins.
   `*.cdninstagram.com`, the apps' media hosts, joins `LearnedPins` (the log learned
   `scontent.cdninstagram.com` after `BadCertificate`). `www.instagram.com`, the site in
   a browser, stays filtered. With the five passed through, another host the apps pin is
-  refused by itself and learned by the ordinary rules. The burst rule is unchanged: the
-  same log shows it taking back a pin for a host of the ChatGPT app, which hangs up on
-  several hosts at once and completes its handshakes a moment later, so does not pin.
-  Which it is, a pinning app or a common cause, shows in the hosts the burst line names.
+  refused by itself and learned by the ordinary rules. The burst rule was left as it
+  was, on a wrong reading of the same log: it shows the rule taking back a pin for a
+  host of the ChatGPT app, which was taken for an app that does not pin. It does (see
+  the next section, which changes the rule).
 - **uBlock filters is a built-in list**, trusted, from `filters.min.txt`: `filters.txt`
   pulls its parts in with `!#include`, which the app does not follow, and would bring a
   quarter of the rules. It is the list with most of the scriptlet rules (9,657, of which
@@ -1374,3 +1374,47 @@ work. Where this section disagrees with earlier sections, this section wins.
   or a rule with an action names in the six request lists (27,812 sites), the script and
   the rules a page would get parse as JavaScript; 495 of those pages, the best known sites
   among them, were run in Chromium with their scripts and threw nothing.
+
+## ChatGPT, and bursts counted by site (2026-11-29)
+
+From the third problem report sent from the app (build 59): the ChatGPT app did not work.
+Where this section disagrees with earlier sections, this section wins.
+
+- **What the log shows.** `learned certificate pin for ios.chat.openai.com after 3 silent
+  refusals`, and eight seconds later `silent refusals on 4 hosts within 10 s
+  (ab.chatgpt.com, auth.openai.com, ios.chat.openai.com, persistent.oaistatic.com) have a
+  common cause`, which took the pin back. Two minutes later the app's API host was refused
+  14 more times within 3 seconds and not learned, since one client had completed a
+  handshake for it a second before, and the app gave up long before the 10 different
+  seconds of a flood. The log of the day before shows the same: the pin learned and
+  taken back eight seconds later, then refusals held back. So the app refuses Tollgate's
+  certificate on all four hosts and opens them together, and the burst rule discarded
+  what would have fixed it. The section before this one read those lines as a common
+  cause, which was wrong.
+- **Every burst in the device logs was a pinning app.** The three reports have 16 burst
+  lines that name their hosts, each with 4 hosts: 13 of Facebook's or Instagram's API
+  hosts (once with a Google host in the place of one), 3 of the ChatGPT app's (once with
+  a Facebook host). None was a network change, a sleep or a lost race, and what they
+  cost was every host in them: none could be learned. Counted by registrable domain, 12
+  of them are on 1 site, 1 on 2 and 3 on 3.
+- **A burst is counted in sites.** Refusals are a burst when the hosts refused within
+  `SILENT_BURST_SECS` = 10 s belong to `SILENT_BURST_SITES` = 4 or more different sites
+  (the constant was `SILENT_BURST_HOSTS`). A site is the host's registrable domain by the
+  Public Suffix List (the `psl` crate, already linked through adblock, so the list is
+  compiled in once): `instagram.com` for `gateway.instagram.com`, and each name under
+  `co.uk` or `github.io` its own. An IP address is a site of its own. An app that pins
+  opens several of its hosts at once, most of them under one or two domains of its
+  maker, while a network change or the certificate losing its trust hits whatever was
+  connecting. What a burst does is unchanged, and so are the other guards: no pin while
+  a client has completed a handshake for the host in the last 10 minutes, and a wake or
+  a path change takes back the silent pins of the last minute. The log line is now
+  `silent refusals on <n> hosts of <m> sites within 10 s (...) have a common cause`.
+  Limit: an app that pins hosts of 4 or more sites and hits them within 10 s is still
+  not learned, nor is one in use while another pinning app is refused in the background
+  when their hosts are on 4 sites together; a common cause that hits hosts of fewer than
+  4 sites is no longer seen as one, and those hosts are learned if each is refused in 3
+  different seconds while no client trusts us for it.
+- **The ChatGPT app's hosts are passed through.** The four hosts of the log join the
+  `SilentRefusers` group, so that the app works at once and does not fail again each
+  time learned pins expire. `chatgpt.com` and `www.chatgpt.com`, the site in a browser,
+  stay filtered, and another host the app pins is learned by the rules above.
