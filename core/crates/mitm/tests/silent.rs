@@ -333,8 +333,13 @@ async fn hanging_up_after_the_certificate_is_a_silent_refusal() {
     let stats = s.proxy.stats();
     assert_eq!(stats.tls_client_rejections, 0);
     assert_eq!(stats.tls_abandoned_after_handshake, 0);
-    // One refusal teaches nothing yet.
-    assert_eq!(s.classify("app.tollgate.test"), Decision::Intercept);
+    // It came at once after the client connected, for a host no client has trusted: the
+    // host is passed through for the next minute, and is no learned pin yet.
+    assert_eq!(
+        s.classify("app.tollgate.test"),
+        Decision::Passthrough(PassthroughReason::LearnedPin)
+    );
+    assert!(s.proxy.ctx.policy.learned_pins().is_empty());
 }
 
 #[tokio::test]
@@ -493,14 +498,49 @@ async fn hanging_up_on_a_resumed_session_is_not_counted() {
 }
 
 #[tokio::test]
-async fn an_x_like_app_is_learned_from_refusals_in_three_seconds() {
+async fn an_x_like_app_gets_through_on_its_retry() {
     let s = setup().await;
     let host = "api.tollgate.test";
     // Trusts only the real origin, and hangs up inside its certificate check.
     let config = x_like(&[&s.origin_ca]);
+    assert_eq!(s.classify(host), Decision::Intercept);
+    let (tcp, _) = start_handshake(&s, config.clone(), host, Until::FlightUnread).await;
+    drop(tcp);
+    wait_for("the silent refusal", || {
+        s.proxy.stats().tls_silent_refusals == 1
+    })
+    .await;
+    assert_eq!(
+        s.classify(host),
+        Decision::Passthrough(PassthroughReason::LearnedPin)
+    );
+    let json = s.proxy.ctx.policy.learned_pins_json();
+    assert!(json.contains("\"host\":\"api.tollgate.test\""), "{json}");
+    assert!(json.contains("\"level\":1"), "{json}");
+
+    // Its next connection is passed through: the app sees the real certificate and
+    // trusts it.
+    let tcp = connect(s.proxy.addr, &s.target()).await;
+    let tls = tls(tcp, config, host).await.unwrap();
+    assert_eq!(peer_issuer(&tls), ORIGIN);
+    assert_eq!(s.proxy.stats().tls_client_rejections, 0);
+    assert_eq!(s.proxy.stats().tls_silent_refusals, 1);
+}
+
+#[tokio::test]
+async fn a_client_that_hangs_up_late_is_learned_from_refusals_in_three_seconds() {
+    let s = setup().await;
+    let host = "slow.tollgate.test";
+    let config = x_like(&[&s.origin_ca]);
     for refusal in 1..=3 {
         next_second().await;
         let (tcp, _) = start_handshake(&s, config.clone(), host, Until::FlightUnread).await;
+        // Longer after its CONNECT than an app's certificate check takes, and than iOS
+        // waits before it starts an attempt over cellular: this could be a lost race.
+        tokio::time::sleep(Duration::from_millis(
+            tollgate_policy::SILENT_PROMPT_MS + 100,
+        ))
+        .await;
         drop(tcp);
         wait_for("the silent refusal", || {
             s.proxy.stats().tls_silent_refusals == refusal
@@ -514,8 +554,9 @@ async fn an_x_like_app_is_learned_from_refusals_in_three_seconds() {
         s.classify(host),
         Decision::Passthrough(PassthroughReason::LearnedPin)
     );
-    let json = s.proxy.ctx.policy.learned_pins_json();
-    assert!(json.contains("\"host\":\"api.tollgate.test\""), "{json}");
+    let pins = s.proxy.ctx.policy.learned_pins();
+    assert_eq!(pins.len(), 1, "{pins:?}");
+    assert_eq!(pins[0].0, host);
 
     // Passed through from now on: the app sees the real certificate and trusts it.
     let tcp = connect(s.proxy.addr, &s.target()).await;

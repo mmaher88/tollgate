@@ -11,6 +11,7 @@ use rustls::sign::CertifiedKey;
 use rustls::{AlertDescription, ServerConfig};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::OwnedSemaphorePermit;
+use tokio::time::Instant;
 use tokio_rustls::TlsAcceptor;
 use tollgate_common::clock::unix_secs;
 use tollgate_common::stats::Stats;
@@ -86,13 +87,15 @@ pub(crate) fn server_config(
     Arc::new(config)
 }
 
-/// Holds `permit` until the client connection ends.
+/// Holds `permit` until the client connection ends. `received` is when the client's
+/// `CONNECT` reached the proxy, from which the age of a refused handshake is counted.
 pub(crate) async fn intercept<C>(
     state: Arc<State>,
     client: C,
     origin: Origin,
     leaf: Arc<CertifiedKey>,
     permit: OwnedSemaphorePermit,
+    received: Instant,
 ) where
     C: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
@@ -103,7 +106,9 @@ pub(crate) async fn intercept<C>(
     let handshake = tokio::time::timeout(state.options.handshake_timeout, accept).await;
     let tls = match handshake {
         Err(_) => return log::debug!("TLS handshake for {} timed out", origin.name),
-        Ok(Err((e, client))) => return report_handshake_failure(&state, &origin.name, &e, &client),
+        Ok(Err((e, client))) => {
+            return report_handshake_failure(&state, &origin.name, &e, &client, received);
+        }
         Ok(Ok(tls)) => tls,
     };
     state
@@ -153,18 +158,20 @@ pub(crate) async fn intercept<C>(
 
 /// Two kinds of handshake failure feed pin learning: an alert that rejects our certificate,
 /// and a client that hangs up without one after our certificate reached it (a silent
-/// refusal, see `crate::flight`), which the policy learns from under a stricter rule.
-/// Anything else (no shared cipher suite, a client that hangs up before our certificate
-/// reached it, garbage) is our problem or noise, and is only logged.
+/// refusal, see `crate::flight`), which the policy learns from under its own rules, by how
+/// long after `received` (the client's `CONNECT`) it came. Anything else (no shared cipher
+/// suite, a client that hangs up before our certificate reached it, garbage) is our
+/// problem or noise, and is only logged.
 fn report_handshake_failure<C>(
     state: &State,
     name: &str,
     error: &io::Error,
     client: &FlightWatch<C>,
+    received: Instant,
 ) {
     let Some(kind) = rejection_kind(error) else {
         if hung_up(error) && client.certificate_delivered() {
-            return report_silent_refusal(state, name, error);
+            return report_silent_refusal(state, name, error, received);
         }
         return log::debug!("TLS handshake for {name} failed: {error}");
     };
@@ -197,16 +204,17 @@ fn rejection_kind(error: &io::Error) -> Option<RejectionKind> {
 }
 
 /// A client hung up during the handshake for `name` after our certificate reached it,
-/// with `error`: counted, and taught to the policy, which decides whether it is a pin.
-fn report_silent_refusal(state: &State, name: &str, error: &io::Error) {
+/// with `error`: counted, and taught to the policy with how long after `received` it was.
+/// The policy decides whether the host is passed through, and says so in the log.
+fn report_silent_refusal(state: &State, name: &str, error: &io::Error, received: Instant) {
     Stats::inc(&state.ctx.stats.tls_silent_refusals);
-    if state.ctx.policy.record_silent_refusal(name, unix_secs()) {
-        log::info!(
-            "{name} hangs up on our certificate without an alert; passing it through from now \
-             on"
+    let age_ms = u64::try_from(received.elapsed().as_millis()).unwrap_or(u64::MAX);
+    let policy = &state.ctx.policy;
+    if !policy.record_silent_refusal(name, age_ms, unix_secs()) {
+        log::debug!(
+            "{name} hung up during the handshake after our certificate, {age_ms} ms after its \
+             CONNECT: {error}"
         );
-    } else {
-        log::debug!("{name} hung up during the handshake after our certificate: {error}");
     }
 }
 

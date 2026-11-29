@@ -347,9 +347,8 @@ impl Engine {
     /// connect again. Call it when the device wakes and when the network path changes:
     /// connections from before usually still look open while their path is gone. Also
     /// drops the certificate pins learned from upstream TLS failures in the last few
-    /// minutes, which a captive portal or a filtering network may have caused, and those
-    /// learned from clients hanging up silently in the last minute, which the change
-    /// itself may have caused (see `Policy::on_network_change`).
+    /// minutes, which a captive portal or a filtering network may have caused (see
+    /// `Policy::on_network_change`). What clients' refusals taught is kept.
     pub fn reset_connections(&self) {
         let _ = catch_panic(|| {
             self.proxy.policy.on_network_change(clock::unix_secs());

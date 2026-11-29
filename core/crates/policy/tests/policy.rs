@@ -246,18 +246,34 @@ fn unreadable_pins_are_ignored() {
 }
 
 #[test]
-fn expired_pins_are_dropped_when_the_next_rejection_is_recorded() {
+fn expired_pins_are_remembered_for_thirty_days_and_then_dropped() {
     let json = r#"{"version":1,"pins":[{"host":"new.example","learned_at":1000},{"host":"old.example","learned_at":0}]}"#;
     let p = Policy::new(&Config::default(), Some(json)).unwrap();
     assert_eq!(p.learned_pins_json(), json);
+    // The next rejection recorded finds old.example's pin run out: it leaves the learned
+    // pins, and is kept as a record, so that a refusal moves it straight back up.
     p.record_client_rejection(
         "other.example",
         RejectionKind::UnknownCa,
         PIN_LIFETIME_SECS + 10,
     );
+    assert_eq!(p.learned_pins(), [("new.example".to_string(), 1000)]);
     assert_eq!(
         p.learned_pins_json(),
-        r#"{"version":1,"pins":[{"host":"new.example","learned_at":1000}]}"#
+        concat!(
+            r#"{"version":1,"pins":[{"host":"new.example","learned_at":1000}],"#,
+            r#""records":[{"host":"old.example","at":0,"level":3,"strong":true,"lapsed":true}]}"#
+        )
+    );
+    // Thirty days after it ran out it is dropped.
+    p.record_client_rejection(
+        "other.example",
+        RejectionKind::UnknownCa,
+        2 * PIN_LIFETIME_SECS + 1,
+    );
+    assert_eq!(
+        p.learned_pins_json(),
+        r#"{"version":1,"pins":[],"records":[{"host":"new.example","at":1000,"level":3,"strong":true,"lapsed":true}]}"#
     );
 }
 

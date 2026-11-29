@@ -74,6 +74,9 @@ const _: () = assert!(crate::idle::RECLAIM_GRACE.as_millis() * 2 <= BLOCKED_SLOT
 const BLOCKED_SLOT_RETRY: Duration = Duration::from_millis(10);
 
 pub(crate) async fn connect(state: &Arc<State>, request: Request<Incoming>) -> Response<Body> {
+    // From here the age of a handshake the client refuses is counted (see
+    // `tollgate_policy::SILENT_PROMPT_MS`): iOS started its attempt a moment before.
+    let received = Instant::now();
     let Some(authority) = request.uri().authority() else {
         return status(StatusCode::BAD_REQUEST);
     };
@@ -112,7 +115,7 @@ pub(crate) async fn connect(state: &Arc<State>, request: Request<Incoming>) -> R
     let task_state = state.clone();
     state.shutdown.spawn(async move {
         match hyper::upgrade::on(request).await {
-            Ok(client) => inspect(task_state, TokioIo::new(client), host, port).await,
+            Ok(client) => inspect(task_state, TokioIo::new(client), host, port, received).await,
             Err(e) => log::debug!("CONNECT upgrade: {e}"),
         }
     });
@@ -128,7 +131,7 @@ enum Plan {
     Sink(Blocked),
 }
 
-async fn inspect<C>(state: Arc<State>, mut client: C, host: String, port: u16)
+async fn inspect<C>(state: Arc<State>, mut client: C, host: String, port: u16, received: Instant)
 where
     C: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
@@ -141,7 +144,7 @@ where
         }
         Plan::Intercept(origin, leaf, permit) => {
             let client = Rewind::new(buffer, client);
-            intercept::intercept(state, client, origin, leaf, permit).await;
+            intercept::intercept(state, client, origin, leaf, permit, received).await;
         }
         Plan::Sink(blocked) => {
             let client = Rewind::new(buffer, client);

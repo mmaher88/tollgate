@@ -1418,3 +1418,111 @@ Where this section disagrees with earlier sections, this section wins.
   `SilentRefusers` group, so that the app works at once and does not fail again each
   time learned pins expire. `chatgpt.com` and `www.chatgpt.com`, the site in a browser,
   stay filtered, and another host the app pins is learned by the rules above.
+
+## Pin learning without the vetoes (2026-11-29)
+
+The owner asked why pin learning fails so often, at what rate, and whether it can be
+better. This section answers from the device logs and changes the rules. Where it
+disagrees with earlier sections, this one included, it wins: the rule about bursts, the
+site counting of the section before, and the forgetting on a wake or a path change are
+gone.
+
+- **What the logs show.** The three problem reports hold one day of the tunnel's log
+  (2026-11-28 12:14 to 2026-11-29 12:14, builds 52 to 59).
+  - The rules decided 14 times to learn a host from silent refusals: 13 times after
+    refusals in three different seconds, once after a flood. Every one was a host an app
+    pins (Facebook's, Instagram's, ChatGPT's and a smart-home app's API hosts). 8 of the
+    14 were taken back within 8 seconds: 7 by the rule about bursts, 1 by a path change.
+  - The rule about bursts fired 19 times. The 16 lines that name their hosts name hosts
+    of those apps only (one has a Google host among Instagram's); the 3 older lines fall
+    in a session in which Messenger made 409 refusals in 7 minutes. None was a network
+    change, a sleep or a lost race.
+  - The success guard held refusals back 3 times: `web.facebook.com`, learned 21 seconds
+    and 30 refusals later by the flood rule, and `ios.chat.openai.com` twice, with 9 and
+    14 refusals against 1 handshake, never learned.
+  - Of the 17 hosts the logs show apps refusing silently, the rules had learned 6 by the
+    end: 3 of Facebook's, after one or two take-backs each, and the smart-home app's 3,
+    refused at the same instant and one host short of a burst. 11 were never learned.
+  - The alert rule learned 4 of 4 hosts at their second alert and kept them.
+  - No host was learned that is not an app's: the vetoes never kept a wrong pin out.
+  - In the three tunnel runs the reports give totals for, 5,044 of 9,532 intercepted
+    connections (53%) ended in a silent refusal, apps retrying hosts that were never
+    learned; in the run of build 58, 4,580 of 6,172, with no host learned and kept.
+  - The tunnel woke or saw a path change 854 times, a median of 35 seconds apart, and
+    each time forgot the refusals still pending.
+- **Why.** The rule that learns was right every time it was allowed to decide. What
+  failed were the rules around it, written against hang-ups that have other causes than
+  a pin: they judged a host by what happened to other hosts or to the device at the same
+  time, and they forgot or took back what its own clients had done. An app opens its
+  hosts together, so refusals on several at once is what pinning looks like, and an app
+  talks when the phone wakes, so a wake is when its refusals come. A missed pin breaks an
+  app; a wrong one costs one host its filtering until it runs out, shows in Settings and
+  can be forgotten there. The rules weighed these the other way round. And learning each
+  host only after refusals in three different seconds costs an app that many failures
+  for every host on its way in: the ChatGPT app meets four hosts one after another.
+- **What judges a host now is what its own clients do.** Nothing is taken back, and
+  nothing is forgotten, for what happened elsewhere. `Policy::on_network_change` still
+  drops the pins learned from upstream failures, which a captive portal can cause, and
+  nothing else. The alert rule is unchanged.
+- **How soon a client hangs up.** The proxy notes when a client's `CONNECT` reached it.
+  A silent refusal less than `SILENT_PROMPT_MS` = 300 ms after that is prompt: the client
+  looked at the certificate and gave up at once, as a certificate check does (Messenger
+  about 9 ms after our leaf reached it, the X app within 60 ms of starting its check).
+  It cannot be a race lost to cellular under Connectivity Assist, which iOS starts only
+  when the attempt through the proxy is not ready after about 350 ms. A later hang-up
+  may be that lost race, a suspended client or a slow check.
+- **The rules**, for a silent refusal of a host that is not passed through:
+  - A client completed a handshake for the host in the last 10 minutes: only a flood
+    counts, as before, within 60 seconds and with at least 5 times as many refusals as
+    handshakes. Besides refusals in 10 different seconds, 10 prompt refusals in 3
+    different seconds are a flood now (`SILENT_PROMPT_FLOOD_REFUSALS`,
+    `SILENT_PROMPT_FLOOD_SECONDS`): more than the 7 hang-ups within 2 seconds that are
+    the most a browser was seen to make, and what the ChatGPT app reached before it
+    gave up.
+  - Otherwise refusals in 3 different seconds within 10 minutes count, as before, a
+    client's handshake forgetting the ones pending.
+  - And a single prompt refusal counts when no client has completed a handshake for the
+    host in the last 7 days (`TRUST_MEMORY_SECS`; kept in the tunnel's memory only,
+    since the names are those of the sites visited). That is how an app's own hosts
+    look, so the app is refused once and its retry gets through.
+- **Steps.** What counts passes the host through for a time that grows: 60 seconds
+  (`GRACE_SECS`), 24 hours (`SHORT_PIN_SECS`), 30 days (`PIN_LIFETIME_SECS`). A single
+  prompt refusal, the weakest evidence, moves a host up one step; a flood or three
+  different seconds move it two, so they start at a day. A host refused again after its
+  passthrough ran out, and within 30 days of that (`REFUSAL_MEMORY_SECS`), moves up from
+  where it was; left alone longer, it starts over. So an app is refused once on each of
+  its hosts when it is first used, once more a minute later, once the day after, and
+  then once every 30 days. Alerts and upstream failures make a 30-day pin at once, as
+  before. A client that completes a handshake for a host whose passthrough ran out
+  takes back what single refusals alone had taught about it; what a flood, three
+  seconds, an alert or an upstream failure taught is kept, since another client's trust
+  does not contradict it.
+- **Saved.** `learned-pins.json` keeps its format for the 30-day pins in force, and gets a
+  `records` list for the rest: hosts on a lower step, and hosts remembered after their
+  passthrough ran out. A build from before does not read the list, so it never takes a
+  minute's passthrough for a pin. Settings lists the hosts passed through for a day or
+  for 30; one in its minute is not listed.
+- **In the log.** Each step is one info line with the evidence: `<host> hung up on our
+  certificate <n> ms after connecting, and no client has trusted it for that host:
+  passing it through for 60 s`, `learned certificate pin for <host> ...: passing it
+  through for 24 hours` (or `30 days`). The held-back line gives the prompt refusals
+  beside all of them. The `silent refusals on <n> hosts` and `network changed: dropped
+  <n> certificate pins learned from silent refusals` lines are gone.
+- **Replayed on the logs.** Each of the 17 hosts is passed through at its first refusal
+  if that came within 300 ms of the connection, which the logs do not tell; if it came
+  later, in its third different second, where the rules learned it before, and is kept.
+  Unit tests replay the timelines of the X app, Messenger, the ChatGPT app and the
+  browser from the device logs, with prompt and with late refusals.
+- **Limits.** How many of an app's refusals are prompt on the device is not known yet;
+  the new lines give the age of each. A check that takes 300 ms or longer is learned in
+  three different seconds, not at once. An app that tries a host a client trusted in the
+  last 10 minutes once or twice and gives up is not learned, as before. A browser that
+  hangs up within 300 ms on a host no client has trusted costs that host a minute of
+  filtering, and two more such hang-ups, each after the last passthrough ran out and
+  with no handshake completed in between, make it a pin. After the tunnel restarts it
+  remembers no handshakes, so until a site is visited again a single hang-up on it
+  counts. A page that hung up its own connections on purpose could get a host it has not
+  loaded from passed through, as three such hang-ups could before. Nothing was measured
+  on the phone: the rules are checked by tests only.
+- **The public suffix list** is no longer used by the policy: it was added the same day
+  for counting a burst in sites, and went with that rule.

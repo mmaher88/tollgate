@@ -1,11 +1,12 @@
 //! The info lines, which the tunnel's log shows, that name a host whose silent refusals
-//! the success guard holds back, and a host learned from a flood. One test function: the
-//! logger is process-wide, so the steps must not run in parallel.
+//! the success guard holds back, and a host passed through for what its clients did, with
+//! the evidence and for how long. One test function: the logger is process-wide, so the
+//! steps must not run in parallel.
 
 use std::sync::Mutex;
 
 use log::{Level, LevelFilter, Log, Metadata, Record};
-use tollgate_policy::{Config, Policy, SILENT_HELD_BACK_LOG_SECS};
+use tollgate_policy::{Config, GRACE_SECS, Policy, SHORT_PIN_SECS, SILENT_HELD_BACK_LOG_SECS};
 
 const T0: u64 = 1_790_000_000;
 
@@ -32,18 +33,31 @@ fn take() -> Vec<String> {
     std::mem::take(&mut *CAPTURE.0.lock().unwrap())
 }
 
+/// The age of a connection hung up later than an app's certificate check would, in
+/// milliseconds, and of one hung up at once.
+const LATE: u64 = 1_500;
+const PROMPT: u64 = 20;
+
 /// The line for held-back refusals of `host`.
-fn held_back(host: &str, refusals: u32, seconds: u32, ago: u64, handshakes: u32) -> String {
+fn held_back(
+    host: &str,
+    refusals: [u32; 2],
+    prompt: [u32; 2],
+    ago: u64,
+    handshakes: u32,
+) -> String {
     format!(
-        "not learning a certificate pin for {host} yet: {refusals} silent refusals in {seconds} \
-         different seconds within 60 s, but a client trusted our certificate for it {ago} s \
-         ago, with {handshakes} handshakes within 60 s (a flood of refusals in 10 different \
-         seconds, 5 times the handshakes, would make it a pin)"
+        "not learning a certificate pin for {host} yet: {} silent refusals in {} different \
+         seconds within 60 s ({} of them prompt, in {} seconds), but a client trusted our \
+         certificate for it {ago} s ago, with {handshakes} handshakes within 60 s (a flood \
+         makes it a pin: 10 prompt refusals in 3 different seconds, or refusals in 10, 5 \
+         times the handshakes)",
+        refusals[0], refusals[1], prompt[0], prompt[1]
     )
 }
 
 #[test]
-fn held_back_refusals_and_floods_are_logged() {
+fn what_is_learned_and_what_is_held_back_is_logged() {
     log::set_logger(&CAPTURE).unwrap();
     log::set_max_level(LevelFilter::Debug);
     let p = Policy::new(&Config::default(), None).unwrap();
@@ -54,10 +68,10 @@ fn held_back_refusals_and_floods_are_logged() {
         p.record_intercepted_handshake(browser, T0);
     }
     for _ in 0..4 {
-        assert!(!p.record_silent_refusal(browser, T0));
+        assert!(!p.record_silent_refusal(browser, PROMPT, T0));
     }
     for _ in 0..3 {
-        assert!(!p.record_silent_refusal(browser, T0 + 1));
+        assert!(!p.record_silent_refusal(browser, LATE, T0 + 1));
     }
     assert!(take().is_empty());
 
@@ -66,45 +80,83 @@ fn held_back_refusals_and_floods_are_logged() {
     let app = "upload.messenger.example";
     p.record_intercepted_handshake(app, T0);
     for _ in 0..5 {
-        assert!(!p.record_silent_refusal(app, T0 + 10));
+        assert!(!p.record_silent_refusal(app, LATE, T0 + 10));
     }
-    assert!(!p.record_silent_refusal(app, T0 + 11));
+    assert!(!p.record_silent_refusal(app, PROMPT, T0 + 11));
     assert!(take().is_empty());
-    assert!(!p.record_silent_refusal(app, T0 + 12));
-    assert_eq!(take(), [held_back(app, 7, 3, 12, 1)]);
+    assert!(!p.record_silent_refusal(app, LATE, T0 + 12));
+    assert_eq!(take(), [held_back(app, [7, 3], [1, 1], 12, 1)]);
     // Not again while it goes on, short of a flood.
     for now in T0 + 12..T0 + 19 {
-        assert!(!p.record_silent_refusal(app, now));
+        assert!(!p.record_silent_refusal(app, LATE, now));
     }
     assert!(take().is_empty());
     // Another host is named on its own.
     let other = "graph.meta.example";
     p.record_intercepted_handshake(other, T0 + 20);
     for now in T0 + 20..T0 + 23 {
-        assert!(!p.record_silent_refusal(other, now));
+        assert!(!p.record_silent_refusal(other, PROMPT, now));
     }
-    assert_eq!(take(), [held_back(other, 3, 3, 2, 1)]);
+    assert_eq!(take(), [held_back(other, [3, 3], [3, 3], 2, 1)]);
 
     // The app again SILENT_HELD_BACK_LOG_SECS after its line, not a second sooner.
     let again = T0 + 12 + SILENT_HELD_BACK_LOG_SECS;
     for now in again - 3..again {
-        assert!(!p.record_silent_refusal(app, now));
+        assert!(!p.record_silent_refusal(app, LATE, now));
     }
     assert!(take().is_empty());
-    assert!(!p.record_silent_refusal(app, again));
-    assert_eq!(take(), [held_back(app, 4, 4, 312, 0)]);
+    assert!(!p.record_silent_refusal(app, LATE, again));
+    assert_eq!(take(), [held_back(app, [4, 4], [0, 0], 312, 0)]);
 
     // Then a flood: six more different seconds make ten.
     for now in again + 1..again + 6 {
-        assert!(!p.record_silent_refusal(app, now));
+        assert!(!p.record_silent_refusal(app, LATE, now));
     }
-    assert!(p.record_silent_refusal(app, again + 6));
+    assert!(p.record_silent_refusal(app, LATE, again + 6));
     assert_eq!(
         take(),
         [format!(
             "learned certificate pin for {app} after a flood of 10 silent refusals in 10 \
-             different seconds within 60 s, against 0 handshakes; a client trusted our \
-             certificate for it 318 s ago"
+             different seconds within 60 s (0 of them prompt, in 0 seconds), against 0 \
+             handshakes; a client trusted our certificate for it 318 s ago: passing it \
+             through for 24 hours"
+        )]
+    );
+
+    // An app's own host, which no client trusts: its first prompt refusal passes it
+    // through for a minute, the next after that for a day, the third for thirty.
+    let own = "api.pinned.example";
+    assert!(p.record_silent_refusal(own, PROMPT, T0));
+    assert_eq!(
+        take(),
+        [format!(
+            "{own} hung up on our certificate 20 ms after connecting, and no client has \
+             trusted it for that host: passing it through for 60 s, and for longer if it \
+             hangs up again after that"
+        )]
+    );
+    assert!(p.record_silent_refusal(own, PROMPT, T0 + GRACE_SECS));
+    assert!(p.record_silent_refusal(own, PROMPT, T0 + GRACE_SECS + SHORT_PIN_SECS));
+    assert_eq!(
+        take(),
+        ["24 hours", "30 days"].map(|time| format!(
+            "learned certificate pin for {own}: it hung up on our certificate again, 20 ms \
+             after connecting, once its passthrough had run out: passing it through for {time}"
+        ))
+    );
+
+    // Late refusals in three different seconds.
+    let slow = "slow.pinned.example";
+    for now in T0..T0 + 2 {
+        assert!(!p.record_silent_refusal(slow, LATE, now));
+    }
+    assert!(take().is_empty());
+    assert!(p.record_silent_refusal(slow, LATE, T0 + 2));
+    assert_eq!(
+        take(),
+        [format!(
+            "learned certificate pin for {slow} after 3 silent refusals: passing it through \
+             for 24 hours"
         )]
     );
 }
