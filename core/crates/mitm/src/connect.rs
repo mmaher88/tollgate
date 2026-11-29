@@ -38,11 +38,12 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
 use tokio::sync::OwnedSemaphorePermit;
 use tokio::time::Instant;
-use tollgate_common::clock::unix_secs;
+use tollgate_common::clock::{Reading, unix_secs};
 use tollgate_common::stats::Stats;
 use tollgate_policy::{Decision, PassthroughReason};
 
 use crate::body::{Body, blocked, status};
+use crate::count::Counted;
 use crate::filtering::{BlockedBy, domain_blocked_by};
 use crate::hello::{self, ClientHelloInfo, HelloError};
 use crate::http::bare_host;
@@ -74,6 +75,9 @@ const _: () = assert!(crate::idle::RECLAIM_GRACE.as_millis() * 2 <= BLOCKED_SLOT
 const BLOCKED_SLOT_RETRY: Duration = Duration::from_millis(10);
 
 pub(crate) async fn connect(state: &Arc<State>, request: Request<Incoming>) -> Response<Body> {
+    // From here the age of a handshake the client refuses is counted (see
+    // `tollgate_policy::SILENT_PROMPT_MS`): iOS started its attempt a moment before.
+    let received = Reading::now();
     let Some(authority) = request.uri().authority() else {
         return status(StatusCode::BAD_REQUEST);
     };
@@ -112,7 +116,7 @@ pub(crate) async fn connect(state: &Arc<State>, request: Request<Incoming>) -> R
     let task_state = state.clone();
     state.shutdown.spawn(async move {
         match hyper::upgrade::on(request).await {
-            Ok(client) => inspect(task_state, TokioIo::new(client), host, port).await,
+            Ok(client) => inspect(task_state, TokioIo::new(client), host, port, received).await,
             Err(e) => log::debug!("CONNECT upgrade: {e}"),
         }
     });
@@ -128,7 +132,7 @@ enum Plan {
     Sink(Blocked),
 }
 
-async fn inspect<C>(state: Arc<State>, mut client: C, host: String, port: u16)
+async fn inspect<C>(state: Arc<State>, mut client: C, host: String, port: u16, received: Reading)
 where
     C: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
@@ -141,7 +145,7 @@ where
         }
         Plan::Intercept(origin, leaf, permit) => {
             let client = Rewind::new(buffer, client);
-            intercept::intercept(state, client, origin, leaf, permit).await;
+            intercept::intercept(state, client, origin, leaf, permit, received).await;
         }
         Plan::Sink(blocked) => {
             let client = Rewind::new(buffer, client);
@@ -433,6 +437,8 @@ where
     let idle = state.options.tunnel_idle_timeout;
     let resets = state.ctx.path_resets.subscribe();
     let local = upstream.local_addr().ok().map(|addr| addr.ip());
+    let stats = state.ctx.stats.clone();
+    let mut client = Counted::new(&mut client, stats, |stats| &stats.bytes_passthrough);
     let copy = copy_until_idle(&mut client, &mut upstream, idle);
     match until_path_gone(copy, resets, local, state.options.local_address_present).await {
         None => log::debug!("tunnel {host}:{port}: its network is gone, closing"),

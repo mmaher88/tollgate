@@ -286,6 +286,10 @@ struct ContentView: View {
             if let stats = tunnel.stats {
                 LabeledContent("Tunnel memory available",
                                value: ByteCountFormatter.string(fromByteCount: Int64(stats.availableMemoryBytes), countStyle: .memory))
+                LabeledContent("Tunnel processor time", value: stats.cpuTimeText)
+                LabeledContent("Data filtered", value: TunnelStats.dataText(stats.bytesIntercepted))
+                LabeledContent("Data passed through", value: TunnelStats.dataText(stats.bytesPassthrough))
+                LabeledContent("Connection resets", value: stats.connectionResets.formatted())
                 LabeledContent("DNS failures", value: stats.dnsFailed.formatted())
                 LabeledContent("Certificate rejections", value: stats.tlsClientRejections.formatted())
                 LabeledContent("Silent certificate refusals", value: stats.tlsSilentRefusals.formatted())

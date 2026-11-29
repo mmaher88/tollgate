@@ -45,9 +45,6 @@ adblock = { version = "=0.13.3", default-features = false, features = ["embedded
 memmap2 = "0.9.11"
 # Already in the tree through adblock, whose resources are handed over in base64.
 base64 = "0.22.1"
-# Already in the tree through adblock too: the Public Suffix List, compiled in, which
-# tells the policy which hosts are one site's.
-psl = "2.1.238"
 
 libc = "0.2.189"
 log = "0.4.34"

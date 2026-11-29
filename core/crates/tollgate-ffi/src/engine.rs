@@ -141,6 +141,13 @@ pub struct Stats {
     pub tls_silent_refusals: u64,
     /// Pages that got the stylesheet and the script of cosmetic filtering.
     pub cosmetic_pages: u64,
+    /// Bytes carried on intercepted connections, both ways, between clients and the proxy.
+    pub bytes_intercepted: u64,
+    /// Bytes carried on connections passed through.
+    pub bytes_passthrough: u64,
+    /// Times the upstream and DNS connections were dropped to be made anew (a wake, a
+    /// change of network).
+    pub connection_resets: u64,
 }
 
 impl From<StatsSnapshot> for Stats {
@@ -160,6 +167,9 @@ impl From<StatsSnapshot> for Stats {
             tls_abandoned_after_handshake: s.tls_abandoned_after_handshake,
             tls_silent_refusals: s.tls_silent_refusals,
             cosmetic_pages: s.cosmetic_pages,
+            bytes_intercepted: s.bytes_intercepted,
+            bytes_passthrough: s.bytes_passthrough,
+            connection_resets: s.connection_resets,
         }
     }
 }
@@ -347,11 +357,11 @@ impl Engine {
     /// connect again. Call it when the device wakes and when the network path changes:
     /// connections from before usually still look open while their path is gone. Also
     /// drops the certificate pins learned from upstream TLS failures in the last few
-    /// minutes, which a captive portal or a filtering network may have caused, and those
-    /// learned from clients hanging up silently in the last minute, which the change
-    /// itself may have caused (see `Policy::on_network_change`).
+    /// minutes, which a captive portal or a filtering network may have caused (see
+    /// `Policy::on_network_change`). What clients' refusals taught is kept.
     pub fn reset_connections(&self) {
         let _ = catch_panic(|| {
+            tollgate_common::stats::Stats::inc(&self.stats.connection_resets);
             self.proxy.policy.on_network_change(clock::unix_secs());
             self.proxy.reset_upstream_connections();
             // Clone and release the lock at once, so stop() never waits on us.

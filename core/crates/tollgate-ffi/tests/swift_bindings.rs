@@ -78,6 +78,7 @@ fn free_functions_have_the_expected_swift_names() {
             "func validateHostPattern(",
             "func validateHostPattern(pattern: String) throws",
         ),
+        ("func processCpuMs(", "func processCpuMs() -> UInt64"),
         (
             "func storedLearnedPins(",
             "func storedLearnedPins(dataDir: String) throws -> [LearnedPin]",
@@ -185,6 +186,9 @@ fn records_have_the_expected_swift_fields() {
             "tlsAbandonedAfterHandshake:UInt64",
             "tlsSilentRefusals:UInt64",
             "cosmeticPages:UInt64",
+            "bytesIntercepted:UInt64",
+            "bytesPassthrough:UInt64",
+            "connectionResets:UInt64",
         ]
     );
     assert_eq!(

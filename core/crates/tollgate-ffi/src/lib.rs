@@ -40,6 +40,14 @@ pub fn core_version() -> String {
     env!("CARGO_PKG_VERSION").to_string()
 }
 
+/// Processor time the calling process has used since it started, in milliseconds: the
+/// tunnel reports its own with its statistics, so that the work it does can be told from
+/// the traffic of other apps that the system puts down to it. 0 where it cannot be read.
+#[uniffi::export]
+pub fn process_cpu_ms() -> u64 {
+    catch_panic(|| Ok(tollgate_common::clock::process_cpu_ms())).unwrap_or_default()
+}
+
 /// Round trip used by experiment E2 to prove Swift can call Rust and get data back.
 #[uniffi::export]
 pub fn ping(message: String) -> String {

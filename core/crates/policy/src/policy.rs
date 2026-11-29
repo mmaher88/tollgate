@@ -1,12 +1,21 @@
 //! The interception decision and certificate pin learning.
 //!
-//! A host becomes a learned pin in three ways, each with its own rule: a client rejects our
-//! certificate with a TLS alert ([`Policy::record_client_rejection`]), a client hangs up
-//! without an alert after receiving our certificate ([`Policy::record_silent_refusal`]), or
-//! the proxy itself cannot trust the upstream server ([`Policy::learn_upstream_untrusted`]).
+//! A host whose clients refuse our certificate is passed through for a time. It is learned
+//! in three ways, each with its own rule: a client rejects the certificate with a TLS alert
+//! ([`Policy::record_client_rejection`]), a client hangs up without an alert after
+//! receiving it ([`Policy::record_silent_refusal`]), or the proxy itself cannot trust the
+//! upstream server ([`Policy::learn_upstream_untrusted`]).
+//!
+//! No rule takes back what another learned, and none forgets what a host's clients did
+//! because other hosts were refused at the same time, or because the device woke: in the
+//! device logs of 2026-11-28 and 2026-11-29 the rules that did so (a burst of refusals on 4
+//! hosts within 10 seconds, a wake or a change of network path) took back 8 of the 14 pins
+//! learned from silent refusals, every one of them a host an app pinned, and never once
+//! kept a wrong pin from being learned. What guards a host instead is what its own clients
+//! do: one that completes a handshake with our certificate trusts us.
 //!
 //! Every `now` argument is wall-clock Unix seconds (`tollgate_common::clock::unix_secs`),
-//! because learned pins are saved and must survive a reboot.
+//! because what is learned is saved and must survive a reboot.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
@@ -16,14 +25,40 @@ use serde::{Deserialize, Serialize};
 use crate::{Config, HostPattern, PolicyError, bundled_passthrough};
 
 /// Two client rejections of the same host at most this many seconds apart make it a pin.
-/// Silent refusals are counted over the same window (see [`SILENT_REFUSALS`]).
+/// Silent refusals are counted over the same window (see [`SILENT_REFUSALS`]), and a
+/// client's completed handshake guards the host for as long.
 pub const REJECTION_WINDOW_SECS: u64 = 10 * 60;
 /// A learned pin is kept for this long after it was learned.
 pub const PIN_LIFETIME_SECS: u64 = 30 * 24 * 60 * 60;
+/// How long a host is passed through after the weakest evidence that an app pins it: one
+/// prompt silent refusal of a host that no client has been seen to trust (see
+/// [`SILENT_PROMPT_MS`]). Long enough for the app's retry, also one a person starts by
+/// hand, and for the next hosts the app goes on to; short enough that a hang-up with
+/// another cause costs the host's filtering for a minute. Refused again once the minute
+/// is over, the host is passed through for [`SHORT_PIN_SECS`], and then for
+/// [`PIN_LIFETIME_SECS`].
+pub const GRACE_SECS: u64 = 60;
+/// How long a host is passed through at the step between [`GRACE_SECS`] and
+/// [`PIN_LIFETIME_SECS`]: a second prompt refusal after the minute of grace, or the first
+/// time refusals are dense enough to learn from (see [`SILENT_REFUSALS`] and
+/// [`SILENT_FLOOD_SECS`]). A day keeps an app working through its use, and a wrong guess
+/// from lasting a month.
+pub const SHORT_PIN_SECS: u64 = 24 * 60 * 60;
+/// A host refused again within this long after its passthrough ran out moves up a step
+/// instead of starting over, so an app used for a moment every few days still gets there.
+pub const REFUSAL_MEMORY_SECS: u64 = PIN_LIFETIME_SECS;
+/// A client's completed handshake with our certificate is remembered for this long, in
+/// memory only (the names are those of the sites visited, and are not written to disk): a
+/// host any client trusted in that time is not passed through for a single refusal.
+pub const TRUST_MEMORY_SECS: u64 = 7 * 24 * 60 * 60;
 /// Hosts with a single recent rejection that are remembered at once. Also the most hosts
 /// remembered at once with pending silent refusals, with silent refusals counted for a
-/// flood, with a recent successful handshake, and with a recent held-back log line.
+/// flood, with a recent successful handshake, with a recent held-back log line, and that
+/// are passed through for less than a pin's lifetime or remembered after their passthrough
+/// ran out.
 const MAX_RECENT_REJECTIONS: usize = 1024;
+/// The most hosts whose trust is remembered for [`TRUST_MEMORY_SECS`].
+const MAX_TRUSTED_HOSTS: usize = 4096;
 const PINS_FORMAT_VERSION: u32 = 1;
 /// Upstream TLS failures on this many different hosts within [`UPSTREAM_BURST_SECS`] come
 /// from the network, not the servers: a captive portal, or a filter that intercepts HTTPS.
@@ -35,6 +70,18 @@ pub const UPSTREAM_SUPPRESS_SECS: u64 = 10 * 60;
 /// Pins learned from upstream failures this recently are dropped on a network change.
 pub const UPSTREAM_RECENT_SECS: u64 = 5 * 60;
 
+/// A silent refusal is prompt when the client hangs up on our certificate less than this
+/// long after its `CONNECT` reached the proxy, time the device slept included: it looked
+/// at the certificate and gave up at once, as an app's certificate check does (Messenger
+/// cancelled about 9 ms after it received our leaf, the X app within 60 ms of starting
+/// its check). The other known causes of a hang-up during the handshake cannot be this
+/// quick. With Connectivity Assist on, iOS starts a second attempt over cellular only
+/// when the attempt through the proxy is not ready after about 350 ms, and cancels the
+/// proxied one when the other wins. And a client suspended in its handshake hangs up when
+/// the device wakes. A hang-up later than this may be either of those, or an app whose
+/// check is slow, and is learned from only under the stricter rules (see
+/// [`SILENT_REFUSALS`] and [`SILENT_FLOOD_SECS`]).
+pub const SILENT_PROMPT_MS: u64 = 300;
 /// Silent refusals of the same host in this many different seconds, all within
 /// [`REJECTION_WINDOW_SECS`], make it a pin. Refusals within one second count once: a
 /// client that loses a race or is suspended hangs up all its connections of that moment
@@ -51,23 +98,38 @@ pub const UPSTREAM_RECENT_SECS: u64 = 5 * 60;
 /// a new handshake, so a shorter guard would let its rare hang-ups add up over the window.
 /// Only a flood of refusals overrides this guard (see [`SILENT_FLOOD_SECS`]).
 pub const SILENT_REFUSALS: usize = 3;
-/// Silent refusals of a host in [`SILENT_FLOOD_SECONDS`] different seconds within the last
-/// [`SILENT_FLOOD_SECS`], at least [`SILENT_FLOOD_RATIO`] times as many as the handshakes
-/// clients completed with our certificate for it in the same time, are a flood: they make
-/// the host a pin although a client trusted us for it within [`REJECTION_WINDOW_SECS`].
-/// An app that pins a host other clients trust us for keeps retrying and is refused every
-/// time: Messenger cancelled 286 connections to one host in 39 different seconds within a
-/// minute, while the Facebook app and Messenger's own notification extension completed
-/// handshakes for Meta hosts about once a minute, and the success guard kept the host from
-/// being learned. A browser that trusts us hangs up only the connections of a moment (a
-/// race lost, the device suspended) and completes more handshakes than it hangs up. The
-/// window is short so that a flood is judged against the handshakes of the same minute,
-/// not against older trust.
+/// Silent refusals of a host that far outnumber the handshakes clients completed with our
+/// certificate for it within this many seconds are a flood: they make the host a pin
+/// although a client trusted us for it within [`REJECTION_WINDOW_SECS`]. An app that pins a
+/// host other clients trust us for keeps retrying and is refused every time: Messenger
+/// cancelled 286 connections to one host in 39 different seconds within a minute, while
+/// the Facebook app and Messenger's own notification extension completed handshakes for
+/// Meta hosts about once a minute, and the success guard kept the host from being learned.
+/// A browser that trusts us hangs up only the connections of a moment (a race lost, the
+/// device suspended) and completes more handshakes than it hangs up. The window is short
+/// so that a flood is judged against the handshakes of the same minute, not against older
+/// trust.
+///
+/// There are two measures, either of which makes a flood, both needing at least
+/// [`SILENT_FLOOD_RATIO`] times as many refusals as handshakes:
+///
+/// - prompt refusals (see [`SILENT_PROMPT_MS`]) in [`SILENT_PROMPT_FLOOD_SECONDS`]
+///   different seconds, at least [`SILENT_PROMPT_FLOOD_REFUSALS`] of them;
+/// - refusals of any kind in [`SILENT_FLOOD_SECONDS`] different seconds.
 pub const SILENT_FLOOD_SECS: u64 = 60;
 /// See [`SILENT_FLOOD_SECS`]. A browser's hang-ups of a moment fall within one or two
 /// seconds (7 at most, within 2 seconds, in a device log), while Messenger reached 10
 /// different seconds 19 seconds into its refusals.
 pub const SILENT_FLOOD_SECONDS: usize = 10;
+/// See [`SILENT_FLOOD_SECS`]. Prompt refusals need fewer seconds than the others, since
+/// they are not lost races: three, as [`SILENT_REFUSALS`], which is one more than a
+/// browser's hang-ups of a moment span. The ChatGPT app gave up before its refusals
+/// reached ten different seconds, with 9 and with 14 of them in 3 seconds against one
+/// handshake (device logs of 2026-11-28 and 2026-11-29), and was never learned.
+pub const SILENT_PROMPT_FLOOD_SECONDS: usize = 3;
+/// See [`SILENT_PROMPT_FLOOD_SECONDS`]: more than the most hang-ups a browser was seen to
+/// make in a moment (7), so that those, spread over a third second, are still no flood.
+pub const SILENT_PROMPT_FLOOD_REFUSALS: u32 = 10;
 /// See [`SILENT_FLOOD_SECS`]. Refusals and handshakes are counted in connections. A
 /// browser that mostly succeeds stays below 1, and the worst moment in the device log
 /// stays below 4 even counted against the quieter host: 7 hang-ups on two hosts that
@@ -80,27 +142,6 @@ pub const SILENT_FLOOD_RATIO: u32 = 5;
 /// the counts, so that the owner can find which host an app pins; at most once per host in
 /// this interval.
 pub const SILENT_HELD_BACK_LOG_SECS: u64 = 5 * 60;
-/// Pins learned from silent refusals this recently are taken back when the device wakes or
-/// the network path changes (see [`Policy::on_network_change`]), since clients hang up the
-/// connections they were setting up then.
-pub const SILENT_RECENT_SECS: u64 = 60;
-/// Silent refusals on hosts of this many different sites within [`SILENT_BURST_SECS`] have
-/// a common cause rather than pinning apps: a network change, the device sleeping, a
-/// browser's connections losing a race all at once, or the Tollgate certificate no longer
-/// being trusted. Sites are counted (see [`site`]), not hosts: an app that pins opens
-/// several of its hosts at once, most of them under one or two domains of its maker, while
-/// a common cause hits whatever was connecting. In the device logs of 2026-11-28 and
-/// 2026-11-29 refusals hit 4 hosts within 10 seconds 16 times, each time a pinning app's
-/// and never on more than 3 sites (13 times Facebook's or Instagram's API hosts, on 1 site
-/// or with one host of another's; 3 times the ChatGPT app's, on 3 sites). Counted by host,
-/// as they were then, each was taken for a common cause, and none of those hosts could be
-/// learned.
-pub const SILENT_BURST_SITES: usize = 4;
-/// See [`SILENT_BURST_SITES`].
-pub const SILENT_BURST_SECS: u64 = 10;
-/// After a burst of silent refusals, silent refusals teach nothing for this long; each
-/// further burst starts it again.
-pub const SILENT_SUPPRESS_SECS: u64 = 60;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Decision {
@@ -184,17 +225,6 @@ fn lookup_key(host: &str) -> String {
     host.to_ascii_lowercase()
 }
 
-/// The site a host (a [`lookup_key`]) belongs to: its registrable domain, the name one
-/// label below its suffix in the Public Suffix List (`instagram.com` for
-/// `gateway.instagram.com`, `example.co.uk` for `www.example.co.uk`). An IP address, and a
-/// name with nothing below a suffix, is a site of its own.
-fn site(host: &str) -> &str {
-    if host.parse::<std::net::IpAddr>().is_ok() {
-        return host;
-    }
-    psl::domain_str(host).unwrap_or(host)
-}
-
 /// A time recorded up to this far in the future still counts; one further ahead was taken
 /// while the wall clock was wrong and is treated as expired, so a pin learned then does not
 /// outlive its lifetime by the clock error.
@@ -205,8 +235,84 @@ fn within(at: u64, now: u64, max_age: u64) -> bool {
     at <= now.saturating_add(CLOCK_TOLERANCE_SECS) && now.saturating_sub(at) <= max_age
 }
 
-fn pin_is_live(learned_at: u64, now: u64) -> bool {
-    within(learned_at, now, PIN_LIFETIME_SECS - 1)
+/// The steps a host goes up as its clients keep refusing our certificate: passed through
+/// for [`GRACE_SECS`], for [`SHORT_PIN_SECS`], and as a learned pin for
+/// [`PIN_LIFETIME_SECS`].
+const GRACE: u8 = 1;
+const SHORT_PIN: u8 = 2;
+const PIN: u8 = 3;
+
+/// How long a host at `level` is passed through.
+fn passthrough_secs(level: u8) -> u64 {
+    match level {
+        GRACE => GRACE_SECS,
+        SHORT_PIN => SHORT_PIN_SECS,
+        _ => PIN_LIFETIME_SECS,
+    }
+}
+
+// The times as [`passthrough_time`] words them.
+const _: () = assert!(GRACE_SECS == 60 && SHORT_PIN_SECS == 24 * 3600);
+const _: () = assert!(PIN_LIFETIME_SECS == 30 * 24 * 3600);
+
+/// [`passthrough_secs`] for a log line.
+fn passthrough_time(level: u8) -> &'static str {
+    match level {
+        GRACE => "60 s",
+        SHORT_PIN => "24 hours",
+        _ => "30 days",
+    }
+}
+
+/// What the refusals of one host have taught: it is passed through from `at` for the time
+/// of its `level`, and remembered for [`REFUSAL_MEMORY_SECS`] after that, so that the next
+/// refusal moves it up.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Entry {
+    /// [`GRACE`], [`SHORT_PIN`] or [`PIN`].
+    level: u8,
+    /// When it was learned, or last moved up.
+    at: u64,
+    /// Whether any of the evidence was strong: an alert, refusals dense enough to learn
+    /// from, or an upstream the proxy cannot trust. Single prompt refusals are weak, and a
+    /// client that then completes a handshake for the host takes them back.
+    strong: bool,
+    /// Whether the passthrough had run out when the policy last looked, which is when it
+    /// stops being listed as a learned pin.
+    lapsed: bool,
+}
+
+impl Entry {
+    /// A learned pin, as the rules older than the steps make at once.
+    fn pin(at: u64) -> Entry {
+        Entry {
+            level: PIN,
+            at,
+            strong: true,
+            lapsed: false,
+        }
+    }
+
+    /// Whether the host is passed through at `now`. A time ahead of the clock counts for
+    /// no longer than the step itself lasts, and for [`CLOCK_TOLERANCE_SECS`] at most, so
+    /// that a clock set back does not turn a minute of grace into an hour.
+    fn live(self, now: u64) -> bool {
+        let lasts = passthrough_secs(self.level);
+        let ahead = self.at.saturating_sub(now);
+        ahead <= CLOCK_TOLERANCE_SECS.min(lasts) && now.saturating_sub(self.at) < lasts
+    }
+
+    /// Whether the passthrough has run out, not so long ago that it is forgotten.
+    fn remembered(self, now: u64) -> bool {
+        let kept = passthrough_secs(self.level).saturating_add(REFUSAL_MEMORY_SECS);
+        !self.live(now) && within(self.at, now, kept)
+    }
+
+    /// Whether the host is listed as a learned pin: passed through for a day or more, and
+    /// not seen to have run out.
+    fn listed(self) -> bool {
+        self.level >= SHORT_PIN && !self.lapsed
+    }
 }
 
 /// Connections of one host counted per second over the last [`SILENT_FLOOD_SECS`]:
@@ -253,68 +359,174 @@ struct Trusted {
     recent: PerSecond,
 }
 
+/// The silent refusals of one host within the last [`SILENT_FLOOD_SECS`].
+#[derive(Default)]
+struct Refusals {
+    /// Every one.
+    all: PerSecond,
+    /// The prompt ones among them (see [`SILENT_PROMPT_MS`]).
+    prompt: PerSecond,
+}
+
 /// A host's silent refusals and completed handshakes within the last [`SILENT_FLOOD_SECS`].
 #[derive(Clone, Copy)]
 struct FloodCounts {
     refusals: u32,
     /// The different seconds with refusals.
     seconds: usize,
+    /// The prompt ones among the refusals.
+    prompt: u32,
+    /// The different seconds with prompt refusals.
+    prompt_seconds: usize,
     handshakes: u32,
 }
 
 impl FloodCounts {
     /// Whether the refusals are a flood (see [`SILENT_FLOOD_SECS`]).
     fn is_flood(self) -> bool {
-        self.seconds >= SILENT_FLOOD_SECONDS
-            && u64::from(self.refusals)
-                >= u64::from(self.handshakes) * u64::from(SILENT_FLOOD_RATIO)
+        let outnumber = |refusals: u32| {
+            u64::from(refusals) >= u64::from(self.handshakes) * u64::from(SILENT_FLOOD_RATIO)
+        };
+        let prompt = self.prompt_seconds >= SILENT_PROMPT_FLOOD_SECONDS
+            && self.prompt >= SILENT_PROMPT_FLOOD_REFUSALS
+            && outnumber(self.prompt);
+        prompt || (self.seconds >= SILENT_FLOOD_SECONDS && outnumber(self.refusals))
     }
+}
+
+/// A pin learned from an upstream failure.
+#[derive(Clone)]
+struct UpstreamPin {
+    host: String,
+    /// When it was learned.
+    at: u64,
+    /// What the host's clients had taught before, which the pin replaced and taking it
+    /// back restores.
+    before: Option<Entry>,
 }
 
 #[derive(Default)]
 struct Learning {
-    /// Host to the time it became a pin.
-    pins: HashMap<String, u64>,
+    /// Host to what its clients' refusals taught: whether it is passed through, for how
+    /// long, and what is remembered once that has run out.
+    entries: HashMap<String, Entry>,
     /// Host to the time of its last rejection that did not make it a pin.
     recent: HashMap<String, u64>,
     /// Pins learned from upstream failures in the last [`UPSTREAM_RECENT_SECS`] of this
-    /// session, oldest first, with the time each was learned, so a burst or a network
-    /// change can take them back. Not saved: only fresh pins are taken back.
-    upstream: Vec<(String, u64)>,
+    /// session, oldest first, so a burst or a network change can take them back. Not
+    /// saved: only fresh pins are taken back.
+    upstream: Vec<UpstreamPin>,
     /// Upstream failures teach nothing before this time (after a burst).
     upstream_suppressed_until: Option<u64>,
     /// Host to the different seconds of its silent refusals in the last
     /// [`REJECTION_WINDOW_SECS`], while they have not made it a pin.
     silent_pending: HashMap<String, Vec<u64>>,
-    /// Host to the time of its last silent refusal in the last [`SILENT_BURST_SECS`],
-    /// whether it counted or not, to see a burst.
-    silent_hosts: HashMap<String, u64>,
     /// Host to its silent refusals in the last [`SILENT_FLOOD_SECS`], whether the success
-    /// guard held them back or not, while they have not made it a pin, to see a flood.
-    silent_flood: HashMap<String, PerSecond>,
+    /// guard held them back or not, while it is not passed through, to see a flood.
+    silent_flood: HashMap<String, Refusals>,
     /// Host to the handshakes clients completed with our certificate for it, kept for
     /// [`REJECTION_WINDOW_SECS`] after the last one.
     trusted: HashMap<String, Trusted>,
+    /// Host to the time a client last completed a handshake with our certificate for it,
+    /// kept for [`TRUST_MEMORY_SECS`]. Not saved.
+    trust_memory: HashMap<String, u64>,
     /// Host to the time its held-back silent refusals were last logged, kept for
     /// [`SILENT_HELD_BACK_LOG_SECS`].
     held_back_logged: HashMap<String, u64>,
-    /// Pins learned from silent refusals in the last [`SILENT_RECENT_SECS`] of this session,
-    /// oldest first, with the time each was learned, so a burst or a network change can
-    /// take them back. Not saved: only fresh pins are taken back.
-    silent: Vec<(String, u64)>,
-    /// Silent refusals teach nothing before this time (after a burst).
-    silent_suppressed_until: Option<u64>,
 }
 
 impl Learning {
-    /// Removes `host`'s pin if it is still the one learned at `at` (from an upstream failure
-    /// or from silent refusals).
-    fn take_back(&mut self, host: &str, at: u64) -> bool {
-        if self.pins.get(host) == Some(&at) {
-            self.pins.remove(host);
-            return true;
+    /// Forgets the hosts whose passthrough ran out longer ago than
+    /// [`REFUSAL_MEMORY_SECS`], and notes which of the others have run out.
+    fn forget_old(&mut self, now: u64) {
+        self.entries
+            .retain(|_, entry| entry.live(now) || entry.remembered(now));
+        for entry in self.entries.values_mut() {
+            entry.lapsed = !entry.live(now);
         }
-        false
+    }
+
+    /// Whether `host` is passed through at `now` for what its clients did.
+    fn passed_through(&self, host: &str, now: u64) -> bool {
+        self.entries.get(host).is_some_and(|entry| entry.live(now))
+    }
+
+    /// Forgets what was pending for `host`, which is being learned.
+    fn settle(&mut self, host: &str) {
+        self.recent.remove(host);
+        self.silent_pending.remove(host);
+        self.silent_flood.remove(host);
+        self.upstream.retain(|pin| pin.host != host);
+    }
+
+    /// Makes `host` a learned pin at `now`, as an alert or an upstream failure does.
+    fn learn_pin(&mut self, host: &str, now: u64) {
+        self.settle(host);
+        self.entries.insert(host.to_string(), Entry::pin(now));
+    }
+
+    /// Passes `host` through from `now` after its clients refused our certificate once
+    /// more: `steps` above the step it was at when its last passthrough ran out, if that is
+    /// remembered, and above none otherwise. Returns what it is now.
+    fn strike(&mut self, host: &str, steps: u8, strong: bool, now: u64) -> Entry {
+        let before = self.entries.get(host).copied();
+        let before = before.filter(|entry| entry.remembered(now));
+        let entry = Entry {
+            level: before
+                .map_or(0, |entry| entry.level)
+                .saturating_add(steps)
+                .min(PIN),
+            at: now,
+            strong: strong || before.is_some_and(|entry| entry.strong),
+            lapsed: false,
+        };
+        // A single refusal passes the host through for a short time only, so what else
+        // is pending for it (its refusals in other seconds, a first alert) still counts
+        // when that is over.
+        if strong {
+            self.settle(host);
+        }
+        if !self.entries.contains_key(host) {
+            self.make_room_for_entry(now);
+        }
+        self.entries.insert(host.to_string(), entry);
+        entry
+    }
+
+    /// Keeps the hosts that are not passed through for a day or more (those in their
+    /// minute of grace, and those remembered after their passthrough ran out) to
+    /// [`MAX_RECENT_REJECTIONS`], by dropping the one that matters least: one whose
+    /// passthrough ran out before one in its minute, among those the lowest step, and then
+    /// the one learned longest ago. A host passed through for a day or more is never
+    /// dropped.
+    fn make_room_for_entry(&mut self, now: u64) {
+        let minor = |entry: &Entry| entry.level < SHORT_PIN || !entry.live(now);
+        if self.entries.values().filter(|entry| minor(entry)).count() < MAX_RECENT_REJECTIONS {
+            return;
+        }
+        let least = self
+            .entries
+            .iter()
+            .filter(|(_, entry)| minor(entry))
+            .min_by_key(|(_, entry)| (entry.live(now), entry.level, entry.at))
+            .map(|(host, _)| host.clone());
+        if let Some(least) = least {
+            self.entries.remove(&least);
+        }
+    }
+
+    /// Takes back `pin` if the host's pin is still the one learned from that upstream
+    /// failure, and puts back what its clients had taught before.
+    fn take_back(&mut self, pin: &UpstreamPin) -> bool {
+        let learned = self.entries.get(&pin.host);
+        if !learned.is_some_and(|entry| entry.level == PIN && entry.at == pin.at) {
+            return false;
+        }
+        match pin.before {
+            Some(before) => self.entries.insert(pin.host.clone(), before),
+            None => self.entries.remove(&pin.host),
+        };
+        true
     }
 
     /// Whether upstream failures are ignored at `now`. A suppression that lies further
@@ -329,45 +541,31 @@ impl Learning {
         }
     }
 
-    /// Whether silent refusals are ignored at `now`, like [`Learning::upstream_suppressed`].
-    fn silent_suppressed(&mut self, now: u64) -> bool {
-        match self.silent_suppressed_until {
-            Some(until) if now < until && until - now <= SILENT_SUPPRESS_SECS => true,
-            _ => {
-                self.silent_suppressed_until = None;
-                false
-            }
-        }
-    }
-
-    /// Notes a silent refusal of `host` at `now` for burst detection. Returns how many
-    /// different sites the hosts refused silently within [`SILENT_BURST_SECS`] belong to,
-    /// this one's included.
-    fn note_silent_host(&mut self, host: &str, now: u64) -> usize {
-        self.silent_hosts
-            .retain(|_, at| within(*at, now, SILENT_BURST_SECS));
-        if !self.silent_hosts.contains_key(host) {
-            make_room(&mut self.silent_hosts, |_| true, |at| *at);
-        }
-        self.silent_hosts.insert(host.to_string(), now);
-        let sites: HashSet<&str> = self.silent_hosts.keys().map(|host| site(host)).collect();
-        sites.len()
-    }
-
     /// Counts a silent refusal of `host` at `now` toward a flood. Returns the host's
-    /// refusals, and the different seconds with any, within [`SILENT_FLOOD_SECS`], this
-    /// one included.
-    fn count_for_flood(&mut self, host: &str, now: u64) -> (u32, usize) {
+    /// refusals within [`SILENT_FLOOD_SECS`], this one included, with no handshakes yet.
+    fn count_refusal(&mut self, host: &str, prompt: bool, now: u64) -> FloodCounts {
         if !self.silent_flood.contains_key(host) {
             make_room(
                 &mut self.silent_flood,
-                |refusals| refusals.count(now).1 > 0,
-                PerSecond::last,
+                MAX_RECENT_REJECTIONS,
+                |refusals| refusals.all.count(now).1 > 0,
+                |refusals| refusals.all.last(),
             );
         }
-        let refusals = self.silent_flood.entry(host.to_string()).or_default();
-        refusals.add(now);
-        refusals.count(now)
+        let counted = self.silent_flood.entry(host.to_string()).or_default();
+        counted.all.add(now);
+        if prompt {
+            counted.prompt.add(now);
+        }
+        let (refusals, seconds) = counted.all.count(now);
+        let (prompt, prompt_seconds) = counted.prompt.count(now);
+        FloodCounts {
+            refusals,
+            seconds,
+            prompt,
+            prompt_seconds,
+            handshakes: 0,
+        }
     }
 
     /// The handshakes clients completed with our certificate for `host` within
@@ -378,17 +576,11 @@ impl Learning {
             .map_or(0, |trusted| trusted.recent.count(now).0)
     }
 
-    /// Makes `host` a pin learned from silent refusals at `now`, which a burst or a network
-    /// change can take back for [`SILENT_RECENT_SECS`], and forgets what was pending for it.
-    fn learn_silent(&mut self, host: String, now: u64) {
-        self.silent_pending.remove(&host);
-        self.silent_flood.remove(&host);
-        self.recent.remove(&host);
-        self.upstream.retain(|(pending, _)| *pending != host);
-        self.silent
-            .retain(|(_, at)| within(*at, now, SILENT_RECENT_SECS));
-        self.silent.push((host.clone(), now));
-        self.pins.insert(host, now);
+    /// Whether a client completed a handshake with our certificate for `host` within
+    /// [`TRUST_MEMORY_SECS`] of `now`.
+    fn ever_trusted(&self, host: &str, now: u64) -> bool {
+        let last = self.trust_memory.get(host);
+        last.is_some_and(|at| within(*at, now, TRUST_MEMORY_SECS))
     }
 
     /// Logs at info level that the success guard held back the silent refusals of `host`,
@@ -405,70 +597,45 @@ impl Learning {
         }
         if logged.is_none() {
             let fresh = |at: &u64| within(*at, now, SILENT_HELD_BACK_LOG_SECS - 1);
-            make_room(&mut self.held_back_logged, fresh, |at| *at);
+            make_room(
+                &mut self.held_back_logged,
+                MAX_RECENT_REJECTIONS,
+                fresh,
+                |at| *at,
+            );
         }
         self.held_back_logged.insert(host.to_string(), now);
         log::info!(
             "not learning a certificate pin for {host} yet: {} silent refusals in {} different \
-             seconds within {SILENT_FLOOD_SECS} s, but a client trusted our certificate for it \
-             {} s ago, with {} handshakes within {SILENT_FLOOD_SECS} s (a flood of refusals in \
-             {SILENT_FLOOD_SECONDS} different seconds, {SILENT_FLOOD_RATIO} times the \
-             handshakes, would make it a pin)",
+             seconds within {SILENT_FLOOD_SECS} s ({} of them prompt, in {} seconds), but a \
+             client trusted our certificate for it {} s ago, with {} handshakes within \
+             {SILENT_FLOOD_SECS} s (a flood makes it a pin: {SILENT_PROMPT_FLOOD_REFUSALS} \
+             prompt refusals in {SILENT_PROMPT_FLOOD_SECONDS} different seconds, or refusals \
+             in {SILENT_FLOOD_SECONDS}, {SILENT_FLOOD_RATIO} times the handshakes)",
             counts.refusals,
             counts.seconds,
+            counts.prompt,
+            counts.prompt_seconds,
             now.saturating_sub(trusted_at),
             counts.handshakes
         );
     }
-
-    /// A burst of silent refusals at `now` (see [`Policy::record_silent_refusal`]): forgets
-    /// the pending silent refusals and those counted for a flood, takes back the pins
-    /// learned from silent refusals within [`SILENT_BURST_SECS`], and ignores silent
-    /// refusals for [`SILENT_SUPPRESS_SECS`].
-    fn silent_burst(&mut self, now: u64) {
-        let starting = !self.silent_suppressed(now);
-        let mut taken_back = 0;
-        for (host, at) in std::mem::take(&mut self.silent) {
-            if !within(at, now, SILENT_BURST_SECS) {
-                self.silent.push((host, at));
-            } else if self.take_back(&host, at) {
-                taken_back += 1;
-            }
-        }
-        self.silent_pending.clear();
-        self.silent_flood.clear();
-        self.silent_suppressed_until = Some(now.saturating_add(SILENT_SUPPRESS_SECS));
-        if starting || taken_back > 0 {
-            // Named, so that a log shows whether the hosts are one app's (it pins them) or
-            // unrelated ones (a common cause).
-            let mut hosts: Vec<&str> = self.silent_hosts.keys().map(String::as_str).collect();
-            hosts.sort_unstable();
-            let sites: HashSet<&str> = hosts.iter().map(|host| site(host)).collect();
-            log::info!(
-                "silent refusals on {} hosts of {} sites within {SILENT_BURST_SECS} s ({}) have \
-                 a common cause: took back {taken_back} certificate pins learned from silent \
-                 refusals, learning nothing from them for {SILENT_SUPPRESS_SECS} s",
-                hosts.len(),
-                sites.len(),
-                hosts.join(", ")
-            );
-        }
-    }
 }
 
-/// Makes room for one more host in `map`, which holds at most [`MAX_RECENT_REJECTIONS`]
-/// hosts: when it is full, keeps only the entries `fresh` accepts, then, if it is still
-/// full, drops the entry whose time `last` gives is the earliest.
+/// Makes room for one more host in `map`, which holds at most `most` hosts: when it is
+/// full, keeps only the entries `fresh` accepts, then, if it is still full, drops the
+/// entry whose time `last` gives is the earliest.
 fn make_room<V>(
     map: &mut HashMap<String, V>,
+    most: usize,
     fresh: impl Fn(&V) -> bool,
     last: impl Fn(&V) -> u64,
 ) {
-    if map.len() < MAX_RECENT_REJECTIONS {
+    if map.len() < most {
         return;
     }
     map.retain(|_, value| fresh(value));
-    if map.len() < MAX_RECENT_REJECTIONS {
+    if map.len() < most {
         return;
     }
     let oldest = map
@@ -483,13 +650,31 @@ fn make_room<V>(
 #[derive(Serialize, Deserialize)]
 struct PinsFile {
     version: u32,
+    /// The learned pins in force, as they have always been saved.
     pins: Vec<PinEntry>,
+    /// The other hosts the policy holds: those passed through for less than a pin's
+    /// lifetime, those learned from single refusals alone, and those remembered after
+    /// their passthrough ran out. A build from before the steps does not read them, so it
+    /// never takes one for a learned pin.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    records: Vec<RecordEntry>,
 }
 
 #[derive(Serialize, Deserialize)]
 struct PinEntry {
     host: String,
     learned_at: u64,
+}
+
+#[derive(Serialize, Deserialize)]
+struct RecordEntry {
+    host: String,
+    at: u64,
+    level: u8,
+    #[serde(default)]
+    strong: bool,
+    #[serde(default)]
+    lapsed: bool,
 }
 
 /// Decides per host whether the proxy intercepts. `Send + Sync`; learning state sits behind
@@ -507,19 +692,21 @@ impl Policy {
     pub fn new(config: &Config, learned_pins_json: Option<&str>) -> Result<Policy, PolicyError> {
         let user = parse_patterns(&config.passthrough)?;
         let allowlist = parse_patterns(&config.allowlist)?;
-        let pins = learned_pins_json.map(parse_pins).unwrap_or_default();
+        let entries = learned_pins_json.map(parse_pins).unwrap_or_default();
         Ok(Policy {
             mitm_enabled: config.mitm_enabled,
             user: PatternSet::new(&user),
             allowlist: PatternSet::new(&allowlist),
             learning: Mutex::new(Learning {
-                pins,
+                entries,
                 ..Learning::default()
             }),
         })
     }
 
-    /// Order: MITM disabled, user passthrough, bundled passthrough, learned pins, intercept.
+    /// Order: MITM disabled, user passthrough, bundled passthrough, what was learned from
+    /// the host's clients (a learned pin, or a shorter passthrough on the way to one),
+    /// intercept.
     pub fn classify(&self, host: &str, now: u64) -> Decision {
         if !self.mitm_enabled {
             return Decision::Passthrough(PassthroughReason::MitmDisabled);
@@ -531,8 +718,7 @@ impl Policy {
         if BUNDLED_SET.matches(&key) {
             return Decision::Passthrough(PassthroughReason::Bundled);
         }
-        let learned = self.lock().pins.get(&key).copied();
-        if learned.is_some_and(|at| pin_is_live(at, now)) {
+        if self.lock().passed_through(&key, now) {
             return Decision::Passthrough(PassthroughReason::LearnedPin);
         }
         Decision::Intercept
@@ -545,38 +731,24 @@ impl Policy {
             return false;
         }
         let mut learning = self.lock();
-        learning.pins.retain(|_, at| pin_is_live(*at, now));
-        if learning.pins.contains_key(&key) {
+        learning.forget_old(now);
+        if learning.passed_through(&key, now) {
             return false;
         }
         match learning.recent.get(&key) {
             Some(&previous) if within(previous, now, REJECTION_WINDOW_SECS) => {
-                learning.recent.remove(&key);
-                learning.silent_pending.remove(&key);
-                learning.silent_flood.remove(&key);
-                learning.upstream.retain(|(host, _)| *host != key);
-                learning.silent.retain(|(host, _)| *host != key);
                 log::info!("learned certificate pin for {key} after {kind:?}");
-                learning.pins.insert(key, now);
+                learning.learn_pin(&key, now);
                 true
             }
             _ => {
                 log::debug!("client rejected our certificate for {key}: {kind:?}");
-                if learning.recent.len() >= MAX_RECENT_REJECTIONS {
-                    learning
-                        .recent
-                        .retain(|_, at| within(*at, now, REJECTION_WINDOW_SECS));
-                }
-                if learning.recent.len() >= MAX_RECENT_REJECTIONS {
-                    let oldest = learning
-                        .recent
-                        .iter()
-                        .min_by_key(|(_, at)| **at)
-                        .map(|(host, _)| host.clone());
-                    if let Some(oldest) = oldest {
-                        learning.recent.remove(&oldest);
-                    }
-                }
+                make_room(
+                    &mut learning.recent,
+                    MAX_RECENT_REJECTIONS,
+                    |at| within(*at, now, REJECTION_WINDOW_SECS),
+                    |at| *at,
+                );
                 learning.recent.insert(key, now);
                 false
             }
@@ -598,38 +770,38 @@ impl Policy {
     /// (pins learned from clients are kept), and upstream failures teach nothing for
     /// [`UPSTREAM_SUPPRESS_SECS`].
     ///
-    /// Returns true when the host became a pin; false when it already was one, `host` is
-    /// empty, or the failure was part of a burst.
+    /// Returns true when the host became a pin; false when it already was passed through,
+    /// `host` is empty, or the failure was part of a burst.
     pub fn learn_upstream_untrusted(&self, host: &str, now: u64) -> bool {
         let key = lookup_key(host);
         if key.is_empty() {
             return false;
         }
         let mut learning = self.lock();
-        learning.pins.retain(|_, at| pin_is_live(*at, now));
-        if learning.pins.contains_key(&key) || learning.upstream_suppressed(now) {
+        learning.forget_old(now);
+        if learning.passed_through(&key, now) || learning.upstream_suppressed(now) {
             return false;
         }
         learning
             .upstream
-            .retain(|(_, at)| within(*at, now, UPSTREAM_RECENT_SECS));
-        let burst: Vec<(String, u64)> = learning
+            .retain(|pin| within(pin.at, now, UPSTREAM_RECENT_SECS));
+        let burst: Vec<UpstreamPin> = learning
             .upstream
             .iter()
-            .filter(|(_, at)| within(*at, now, UPSTREAM_BURST_SECS))
+            .filter(|pin| within(pin.at, now, UPSTREAM_BURST_SECS))
             .cloned()
             .collect();
-        let hosts: HashSet<&str> = burst.iter().map(|(host, _)| host.as_str()).collect();
+        let hosts: HashSet<&str> = burst.iter().map(|pin| pin.host.as_str()).collect();
         if hosts.len() + 1 >= UPSTREAM_BURST_HOSTS {
             let mut taken_back = 0;
-            for (host, at) in &burst {
-                if learning.take_back(host, *at) {
+            for pin in &burst {
+                if learning.take_back(pin) {
                     taken_back += 1;
                 }
             }
             learning
                 .upstream
-                .retain(|(_, at)| !within(*at, now, UPSTREAM_BURST_SECS));
+                .retain(|pin| !within(pin.at, now, UPSTREAM_BURST_SECS));
             learning.upstream_suppressed_until = Some(now + UPSTREAM_SUPPRESS_SECS);
             log::info!(
                 "upstream TLS failed for {UPSTREAM_BURST_HOSTS} hosts within \
@@ -640,84 +812,88 @@ impl Policy {
             );
             return false;
         }
-        learning.recent.remove(&key);
-        learning.silent_pending.remove(&key);
-        learning.silent_flood.remove(&key);
-        learning.pins.insert(key.clone(), now);
-        learning.upstream.push((key, now));
+        // The host is not passed through, so what it holds is remembered from before.
+        let before = learning.entries.get(&key).copied();
+        learning.learn_pin(&key, now);
+        learning.upstream.push(UpstreamPin {
+            host: key,
+            at: now,
+            before,
+        });
         true
     }
 
     /// Records that a client hung up during the TLS handshake for `host` after it was sent
     /// our certificate, without the alert [`Policy::record_client_rejection`] learns from:
-    /// the connection ended, or the client sent close_notify. An app that pins certificates
-    /// may do this when it cancels the connection inside its certificate check (the X app
-    /// for iOS does), but so does any client that gives up on a connection it no longer
-    /// needs: one that lost a race to another network, was suspended, or preconnected. So
-    /// the rule is stricter than for alerts:
+    /// the connection ended, or the client sent close_notify. `age_ms` is how long before
+    /// that the client's `CONNECT` reached the proxy. An app that pins certificates does
+    /// this when it cancels the connection inside its certificate check (the X app for iOS
+    /// does), but so does any client that gives up on a connection it no longer needs: one
+    /// that lost a race to another network, was suspended, or preconnected. What tells
+    /// them apart is whether anything trusts us for the host, and how soon and how often
+    /// the hang-ups come:
     ///
-    /// - refusals in [`SILENT_REFUSALS`] different seconds within
-    ///   [`REJECTION_WINDOW_SECS`] make the host a pin;
-    /// - but none while a client has completed a handshake with our certificate for the
-    ///   host in the last [`REJECTION_WINDOW_SECS`]
-    ///   ([`Policy::record_intercepted_handshake`]): that client trusts us, as browsers do,
-    ///   so the hang-ups have other causes;
-    /// - unless the refusals flood the host: in [`SILENT_FLOOD_SECONDS`] different seconds
-    ///   within the last [`SILENT_FLOOD_SECS`], and at least [`SILENT_FLOOD_RATIO`] times
-    ///   the handshakes completed for it in that time, as a pinning app that shares its host
-    ///   with clients that trust us refuses every retry. Refusals the guard holds back are
-    ///   logged at info level with the host and the counts (see
-    ///   [`SILENT_HELD_BACK_LOG_SECS`]);
-    /// - and none from a burst: when refusals hit hosts of [`SILENT_BURST_SITES`] different
-    ///   sites within [`SILENT_BURST_SECS`], the pending refusals and those counted for a flood
-    ///   are forgotten, the pins learned from silent refusals within that window are taken
-    ///   back (other pins are kept), and silent refusals teach nothing for
-    ///   [`SILENT_SUPPRESS_SECS`], counted again from every refusal while the burst lasts.
-    ///   A flood on one host is not a burst.
+    /// - while a client has completed a handshake with our certificate for the host in the
+    ///   last [`REJECTION_WINDOW_SECS`] ([`Policy::record_intercepted_handshake`]), that
+    ///   client trusts us, as browsers do, and its hang-ups have other causes: only a
+    ///   flood of refusals, far more of them than handshakes within [`SILENT_FLOOD_SECS`],
+    ///   passes the host through, since a pinning app that shares its host with clients
+    ///   that trust us refuses every retry. Refusals the guard holds back are logged at
+    ///   info level with the host and the counts (see [`SILENT_HELD_BACK_LOG_SECS`]);
+    /// - otherwise refusals in [`SILENT_REFUSALS`] different seconds within
+    ///   [`REJECTION_WINDOW_SECS`] pass it through;
+    /// - and so does a single one that is prompt (see [`SILENT_PROMPT_MS`]) when no client
+    ///   has been seen to trust us for the host at all ([`TRUST_MEMORY_SECS`]), which is
+    ///   how an app's own hosts look: the app is refused once, and its retry works.
     ///
-    /// Pending refusals are not saved, and a wake or a network change forgets them (see
-    /// [`Policy::on_network_change`]). Returns true when this refusal made the host a pin;
-    /// false when it already was one, `host` is empty, or the refusal did not complete the
-    /// rule.
-    pub fn record_silent_refusal(&self, host: &str, now: u64) -> bool {
+    /// The single refusal is the weakest of these, so it passes the host through for
+    /// [`GRACE_SECS`] only; the others pass it through for [`SHORT_PIN_SECS`]. Each time a
+    /// host is refused again after its passthrough ran out (and within
+    /// [`REFUSAL_MEMORY_SECS`]), it moves up: a single refusal by one step, the others by
+    /// two, to [`PIN_LIFETIME_SECS`] at most. A client that completes a handshake for a
+    /// host whose passthrough ran out takes back what single refusals alone had taught.
+    /// A single refusal leaves what is pending for the host as it is (its refusals in
+    /// other seconds, this one's too, and a first alert), so those still add up once the
+    /// minute is over.
+    ///
+    /// Pending refusals are not saved. Returns true when this refusal made the host pass
+    /// through; false when it already did, `host` is empty, or the refusal did not
+    /// complete a rule.
+    pub fn record_silent_refusal(&self, host: &str, age_ms: u64, now: u64) -> bool {
         let key = lookup_key(host);
         if key.is_empty() {
             return false;
         }
         let mut learning = self.lock();
-        learning.pins.retain(|_, at| pin_is_live(*at, now));
-        if learning.pins.contains_key(&key) {
+        learning.forget_old(now);
+        if learning.passed_through(&key, now) {
             return false;
         }
-        if learning.note_silent_host(&key, now) >= SILENT_BURST_SITES {
-            learning.silent_burst(now);
-            return false;
-        }
-        if learning.silent_suppressed(now) {
-            return false;
-        }
-        let (refusals, seconds) = learning.count_for_flood(&key, now);
+        let prompt = age_ms < SILENT_PROMPT_MS;
+        let mut counts = learning.count_refusal(&key, prompt, now);
         let trusted = learning.trusted.get(&key).map(|trusted| trusted.last);
         if let Some(trusted_at) = trusted.filter(|at| within(*at, now, REJECTION_WINDOW_SECS)) {
             learning.silent_pending.remove(&key);
-            let counts = FloodCounts {
-                refusals,
-                seconds,
-                handshakes: learning.recent_handshakes(&key, now),
-            };
+            counts.handshakes = learning.recent_handshakes(&key, now);
             if !counts.is_flood() {
                 log::debug!("{key} hung up during the handshake, but a client trusted us for it");
                 learning.log_held_back(&key, counts, trusted_at, now);
                 return false;
             }
+            let learned = learning.strike(&key, 2, true, now);
             log::info!(
-                "learned certificate pin for {key} after a flood of {refusals} silent refusals \
-                 in {seconds} different seconds within {SILENT_FLOOD_SECS} s, against {} \
-                 handshakes; a client trusted our certificate for it {} s ago",
+                "learned certificate pin for {key} after a flood of {} silent refusals in {} \
+                 different seconds within {SILENT_FLOOD_SECS} s ({} of them prompt, in {} \
+                 seconds), against {} handshakes; a client trusted our certificate for it {} s \
+                 ago: passing it through for {}",
+                counts.refusals,
+                counts.seconds,
+                counts.prompt,
+                counts.prompt_seconds,
                 counts.handshakes,
-                now.saturating_sub(trusted_at)
+                now.saturating_sub(trusted_at),
+                passthrough_time(learned.level)
             );
-            learning.learn_silent(key, now);
             return true;
         }
         if !learning.silent_pending.contains_key(&key) {
@@ -727,28 +903,61 @@ impl Policy {
                     .any(|at| within(*at, now, REJECTION_WINDOW_SECS))
             };
             let last = |seconds: &Vec<u64>| seconds.iter().copied().max().unwrap_or(0);
-            make_room(&mut learning.silent_pending, fresh, last);
+            make_room(
+                &mut learning.silent_pending,
+                MAX_RECENT_REJECTIONS,
+                fresh,
+                last,
+            );
         }
         let seconds = learning.silent_pending.entry(key.clone()).or_default();
         seconds.retain(|at| within(*at, now, REJECTION_WINDOW_SECS));
-        if seconds.contains(&now) {
+        if !seconds.contains(&now) {
+            seconds.push(now);
+        }
+        if seconds.len() >= SILENT_REFUSALS {
+            let learned = learning.strike(&key, 2, true, now);
+            log::info!(
+                "learned certificate pin for {key} after {SILENT_REFUSALS} silent refusals: \
+                 passing it through for {}",
+                passthrough_time(learned.level)
+            );
+            return true;
+        }
+        if !prompt || learning.ever_trusted(&key, now) {
+            log::debug!(
+                "{key} hung up during the handshake after our certificate, {age_ms} ms after \
+                 connecting"
+            );
             return false;
         }
-        seconds.push(now);
-        if seconds.len() < SILENT_REFUSALS {
-            log::debug!("{key} hung up during the handshake after our certificate");
-            return false;
+        let learned = learning.strike(&key, 1, false, now);
+        if learned.level == GRACE {
+            log::info!(
+                "{key} hung up on our certificate {age_ms} ms after connecting, and no client \
+                 has trusted it for that host: passing it through for {}, and for longer if it \
+                 hangs up again after that",
+                passthrough_time(learned.level)
+            );
+        } else {
+            log::info!(
+                "learned certificate pin for {key}: it hung up on our certificate again, \
+                 {age_ms} ms after connecting, once its passthrough had run out: passing it \
+                 through for {}",
+                passthrough_time(learned.level)
+            );
         }
-        log::info!("learned certificate pin for {key} after {SILENT_REFUSALS} silent refusals");
-        learning.learn_silent(key, now);
         true
     }
 
     /// Records that a client completed a TLS handshake with our certificate for `host`, so
     /// it trusts us: silent refusals of the host teach nothing for the next
-    /// [`REJECTION_WINDOW_SECS`] unless they flood it, and those pending are forgotten (see
+    /// [`REJECTION_WINDOW_SECS`] unless they flood it, those pending are forgotten, and a
+    /// single one does not pass the host through for [`TRUST_MEMORY_SECS`] (see
     /// [`Policy::record_silent_refusal`]). The handshake is also counted for
     /// [`SILENT_FLOOD_SECS`], against a flood; the refusals counted for a flood are kept.
+    /// What single refusals alone had taught about the host is taken back, once its
+    /// passthrough has run out: the client that hung up then had another reason.
     pub fn record_intercepted_handshake(&self, host: &str, now: u64) {
         let key = lookup_key(host);
         if key.is_empty() {
@@ -756,29 +965,47 @@ impl Policy {
         }
         let mut learning = self.lock();
         learning.silent_pending.remove(&key);
+        let learned = learning.entries.get(&key);
+        if learned.is_some_and(|entry| !entry.strong && !entry.live(now)) {
+            log::debug!("a client trusts us for {key}: forgot its single refusals");
+            learning.entries.remove(&key);
+        }
         if !learning.trusted.contains_key(&key) {
             let fresh = |trusted: &Trusted| within(trusted.last, now, REJECTION_WINDOW_SECS);
-            make_room(&mut learning.trusted, fresh, |trusted| trusted.last);
+            make_room(
+                &mut learning.trusted,
+                MAX_RECENT_REJECTIONS,
+                fresh,
+                |trusted| trusted.last,
+            );
         }
-        let trusted = learning.trusted.entry(key).or_default();
+        let trusted = learning.trusted.entry(key.clone()).or_default();
         trusted.last = now;
         trusted.recent.add(now);
+        if !learning.trust_memory.contains_key(&key) {
+            make_room(
+                &mut learning.trust_memory,
+                MAX_TRUSTED_HOSTS,
+                |at| within(*at, now, TRUST_MEMORY_SECS),
+                |at| *at,
+            );
+        }
+        learning.trust_memory.insert(key, now);
     }
 
     /// Drops the pins learned from upstream failures in the last [`UPSTREAM_RECENT_SECS`]:
-    /// a captive portal or filtering network may have caused them without a burst. Also
-    /// drops the pins learned from silent refusals in the last [`SILENT_RECENT_SECS`], a
-    /// flood's included, and forgets the pending silent refusals and those counted for a
-    /// flood: while the network changes or the device goes to sleep, clients hang up the
-    /// connections they were setting up. Call it when the device wakes or the network path
-    /// changes (after a portal login, or on leaving the network). A host that really needs
-    /// it is learned again on its next failures. Pins learned from alerts are kept.
+    /// a captive portal or filtering network may have caused them without a burst. Call it
+    /// when the device wakes or the network path changes (after a portal login, or on
+    /// leaving the network). A host that really needs it is learned again on its next
+    /// failures. What clients' refusals taught is kept, the refusals still pending too: a
+    /// device log had a wake or a path change every 35 seconds at the median (854 in a
+    /// day), and what they wiped was the refusals of apps that pin.
     pub fn on_network_change(&self, now: u64) {
         let mut learning = self.lock();
         let upstream = std::mem::take(&mut learning.upstream);
         let mut dropped = 0;
-        for (host, at) in upstream {
-            if within(at, now, UPSTREAM_RECENT_SECS) && learning.take_back(&host, at) {
+        for pin in upstream {
+            if within(pin.at, now, UPSTREAM_RECENT_SECS) && learning.take_back(&pin) {
                 dropped += 1;
             }
         }
@@ -789,22 +1016,6 @@ impl Policy {
                 UPSTREAM_RECENT_SECS / 60
             );
         }
-        let silent = std::mem::take(&mut learning.silent);
-        let mut dropped = 0;
-        for (host, at) in silent {
-            if within(at, now, SILENT_RECENT_SECS) && learning.take_back(&host, at) {
-                dropped += 1;
-            }
-        }
-        learning.silent_pending.clear();
-        learning.silent_flood.clear();
-        learning.silent_hosts.clear();
-        if dropped > 0 {
-            log::info!(
-                "network changed: dropped {dropped} certificate pins learned from silent \
-                 refusals in the last {SILENT_RECENT_SECS} s"
-            );
-        }
     }
 
     /// True when `host` matches a user allowlist pattern, so nothing for it is blocked.
@@ -813,51 +1024,85 @@ impl Policy {
         !key.is_empty() && self.allowlist.matches(&key)
     }
 
-    /// Forgets learned pins, pending single rejections and pending silent refusals (those
-    /// counted for a flood too) for these hosts. Hosts are compared ignoring ASCII case and
-    /// one trailing dot. Returns how many pins were removed.
+    /// Forgets what was learned about these hosts: learned pins, shorter passthroughs and
+    /// what is remembered of them, pending single rejections and pending silent refusals
+    /// (those counted for a flood too). Hosts are compared ignoring ASCII case and one
+    /// trailing dot. Returns how many learned pins were removed.
     pub fn forget_pins(&self, hosts: &[String]) -> usize {
         let mut learning = self.lock();
         let mut removed = 0;
         for host in hosts {
             let key = lookup_key(host);
-            if learning.pins.remove(&key).is_some() {
+            if learning
+                .entries
+                .get(&key)
+                .is_some_and(|entry| entry.listed())
+            {
                 log::info!("forgot learned certificate pin for {key}");
                 removed += 1;
             }
-            learning.recent.remove(&key);
-            learning.silent_pending.remove(&key);
-            learning.silent_flood.remove(&key);
-            learning.upstream.retain(|(host, _)| *host != key);
-            learning.silent.retain(|(host, _)| *host != key);
+            learning.entries.remove(&key);
+            learning.settle(&key);
         }
         removed
     }
 
-    /// Every learned pin as (host, learned_at unix seconds), sorted by host. These are the
-    /// pins [`Policy::learned_pins_json`] saves.
+    /// Every learned pin as (host, learned_at unix seconds), sorted by host: the hosts
+    /// passed through for [`SHORT_PIN_SECS`] or [`PIN_LIFETIME_SECS`], unless the policy
+    /// has seen their time run out. A host passed through for [`GRACE_SECS`] is not one.
     pub fn learned_pins(&self) -> Vec<(String, u64)> {
+        self.pins_where(|entry| entry.listed())
+    }
+
+    /// [`Policy::learned_pins`] for a list shown to the owner at `now`: without the hosts
+    /// passed through for [`SHORT_PIN_SECS`] whose day is over. Learned pins are listed as
+    /// [`Policy::learned_pins`] lists them, since the app knows their lifetime and leaves
+    /// out the ones past it.
+    pub fn learned_pins_at(&self, now: u64) -> Vec<(String, u64)> {
+        self.pins_where(|entry| entry.listed() && (entry.level == PIN || entry.live(now)))
+    }
+
+    fn pins_where(&self, wanted: impl Fn(&Entry) -> bool) -> Vec<(String, u64)> {
         let mut pins: Vec<(String, u64)> = self
             .lock()
-            .pins
+            .entries
             .iter()
-            .map(|(host, at)| (host.clone(), *at))
+            .filter(|(_, entry)| wanted(entry))
+            .map(|(host, entry)| (host.clone(), entry.at))
             .collect();
         pins.sort();
         pins
     }
 
-    /// `{"version":1,"pins":[{"host":"...","learned_at":...}]}`, sorted by host.
+    /// `{"version":1,"pins":[{"host":"...","learned_at":...}]}`, sorted by host, with the
+    /// learned pins in force. The other hosts the policy holds follow under `"records"`
+    /// when there are any, each with its step, time and evidence.
     pub fn learned_pins_json(&self) -> String {
-        let pins = self
-            .learned_pins()
-            .into_iter()
-            .map(|(host, learned_at)| PinEntry { host, learned_at })
-            .collect();
-        let file = PinsFile {
+        let learning = self.lock();
+        let mut entries: Vec<(&String, &Entry)> = learning.entries.iter().collect();
+        entries.sort_by_key(|(host, _)| *host);
+        let mut file = PinsFile {
             version: PINS_FORMAT_VERSION,
-            pins,
+            pins: Vec::new(),
+            records: Vec::new(),
         };
+        for (host, entry) in entries {
+            let host = host.clone();
+            if entry.level == PIN && entry.strong && !entry.lapsed {
+                file.pins.push(PinEntry {
+                    host,
+                    learned_at: entry.at,
+                });
+            } else {
+                file.records.push(RecordEntry {
+                    host,
+                    at: entry.at,
+                    level: entry.level,
+                    strong: entry.strong,
+                    lapsed: entry.lapsed,
+                });
+            }
+        }
         serde_json::to_string(&file).expect("pins hold only strings and numbers")
     }
 
@@ -870,14 +1115,32 @@ fn parse_patterns(patterns: &[String]) -> Result<Vec<HostPattern>, PolicyError> 
     patterns.iter().map(|p| HostPattern::parse(p)).collect()
 }
 
-fn parse_pins(json: &str) -> HashMap<String, u64> {
+fn parse_pins(json: &str) -> HashMap<String, Entry> {
     match serde_json::from_str::<PinsFile>(json) {
-        Ok(file) if file.version == PINS_FORMAT_VERSION => file
-            .pins
-            .into_iter()
-            .map(|p| (lookup_key(&p.host), p.learned_at))
-            .filter(|(host, _)| !host.is_empty())
-            .collect(),
+        Ok(file) if file.version == PINS_FORMAT_VERSION => {
+            let records = file
+                .records
+                .into_iter()
+                .filter(|record| (GRACE..=PIN).contains(&record.level))
+                .map(|record| {
+                    let entry = Entry {
+                        level: record.level,
+                        at: record.at,
+                        strong: record.strong,
+                        lapsed: record.lapsed,
+                    };
+                    (lookup_key(&record.host), entry)
+                });
+            let pins = file
+                .pins
+                .into_iter()
+                .map(|pin| (lookup_key(&pin.host), Entry::pin(pin.learned_at)));
+            // A host in both lists is a learned pin.
+            records
+                .chain(pins)
+                .filter(|(host, _)| !host.is_empty())
+                .collect()
+        }
         Ok(file) => {
             log::warn!("ignoring learned pins with format version {}", file.version);
             HashMap::new()

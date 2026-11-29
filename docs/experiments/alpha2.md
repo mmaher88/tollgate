@@ -332,8 +332,13 @@ the connection during the handshake. Tollgate now counts that as a silent refusa
 of it come in three different seconds within 10 minutes, unless a client completed a
 handshake for that host in the last 10 minutes, or refusals hit four or more hosts within
 10 s (a common cause such as a network change, which also takes back pins learned from
-refusals in that time). Since 2026-11-29 that is hosts of four or more sites (registrable
-domains), and the log line reads `silent refusals on <n> hosts of <m> sites within 10 s`.
+refusals in that time).
+
+Since 2026-11-29 the rules are others, and the steps below describe the ones before: a
+host no client has trusted is passed through at its first prompt refusal, for a minute,
+then a day, then 30 days; nothing is taken back for refusals on other hosts or for a
+network change; and the log lines differ. See "Pin learning without the vetoes" in the
+design.
 
 1. HTTPS filtering on, Connectivity Assist off. Note Diagnostics, Certificate rejections
    and Silent certificate refusals, and the hosts under Settings, Learned certificate pins.
@@ -534,6 +539,11 @@ handshakes clients completed for that host in the same 60 s. Refusals the guard 
 back are logged at info level with the host's name once they fall in 3 different seconds
 within 60 s, at most once per host every 5 minutes, so the log names the host an app
 pins (Network.framework names hosts only by hash).
+
+Since 2026-11-29 a flood also needs fewer seconds when its refusals are prompt (10 of
+them in 3 different seconds), it passes the host through for a day first, and no network
+change takes it back: step 4 below describes the rules before. See "Pin learning without
+the vetoes" in the design.
 
 1. HTTPS filtering on, Connectivity Assist off. Note Diagnostics, Silent certificate
    refusals, and the hosts under Settings, Learned certificate pins. Start the log command

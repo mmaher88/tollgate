@@ -25,6 +25,14 @@ pub struct Stats {
     pub tls_silent_refusals: AtomicU64,
     /// Pages that got the stylesheet and the script of cosmetic filtering.
     pub cosmetic_pages: AtomicU64,
+    /// Bytes that passed between clients and the proxy, both ways, on connections the
+    /// proxy intercepts: it decrypts and encrypts every one of them twice.
+    pub bytes_intercepted: AtomicU64,
+    /// The same on connections passed through, which the proxy only copies.
+    pub bytes_passthrough: AtomicU64,
+    /// Times the upstream and DNS connections were dropped to be made anew: each wake of
+    /// the device and each change of network.
+    pub connection_resets: AtomicU64,
 }
 
 /// A copy of every counter at one moment.
@@ -44,12 +52,20 @@ pub struct StatsSnapshot {
     pub tls_abandoned_after_handshake: u64,
     pub tls_silent_refusals: u64,
     pub cosmetic_pages: u64,
+    pub bytes_intercepted: u64,
+    pub bytes_passthrough: u64,
+    pub connection_resets: u64,
 }
 
 impl Stats {
     /// Adds one to a counter, for example `Stats::inc(&stats.dns_queries)`.
     pub fn inc(counter: &AtomicU64) {
         counter.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Adds `n` to a counter of bytes.
+    pub fn add(counter: &AtomicU64, n: usize) {
+        counter.fetch_add(u64::try_from(n).unwrap_or(u64::MAX), Ordering::Relaxed);
     }
 
     /// Reads every counter. Counters are read one by one, so a snapshot taken while other
@@ -71,6 +87,9 @@ impl Stats {
             tls_abandoned_after_handshake: get(&self.tls_abandoned_after_handshake),
             tls_silent_refusals: get(&self.tls_silent_refusals),
             cosmetic_pages: get(&self.cosmetic_pages),
+            bytes_intercepted: get(&self.bytes_intercepted),
+            bytes_passthrough: get(&self.bytes_passthrough),
+            connection_resets: get(&self.connection_resets),
         }
     }
 }

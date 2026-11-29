@@ -409,7 +409,7 @@ struct PinsView: View {
                     forget(offsets.map { pins[$0].host })
                 }
             } footer: {
-                Text("Apps that reject the Tollgate certificate are passed through automatically for 30 days. Forget a host to filter it again.")
+                Text("Apps that reject the Tollgate certificate are passed through automatically, for up to 30 days at a time. Forget a host to filter it again.")
             }
             if !pins.isEmpty {
                 Button("Forget all", role: .destructive) { forget(pins.map(\.host)) }
@@ -423,8 +423,9 @@ struct PinsView: View {
         .refreshable { await reload() }
     }
 
-    /// The core keeps a learned pin for 30 days; older entries are still stored but no longer
-    /// applied, so they are not shown.
+    /// The core keeps a learned pin for 30 days at most; older entries are still stored but no
+    /// longer applied, so they are not shown. A host passed through for a day only is left out
+    /// by the core itself once its day is over.
     private static let pinLifetime: TimeInterval = 30 * 24 * 60 * 60
     /// The core also ignores a pin learned more than an hour ahead of its clock (one learned
     /// while the date was set forward), so it is not shown either. Matches

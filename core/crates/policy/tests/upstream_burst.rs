@@ -87,3 +87,34 @@ fn a_forgotten_upstream_pin_relearned_from_client_rejections_survives() {
     p.on_network_change(T0 + 20);
     assert_eq!(hosts(&p), ["app.example"]);
 }
+
+#[test]
+fn taking_an_upstream_pin_back_restores_what_the_hosts_clients_had_taught() {
+    use tollgate_policy::{GRACE_SECS, PIN_LIFETIME_SECS, SHORT_PIN_SECS};
+    const PROMPT: u64 = 20;
+    let learned = Decision::Passthrough(PassthroughReason::LearnedPin);
+    // An app's host, passed through for a day after two refusals; the day is over.
+    let host = "api.pinned.example";
+    for (name, burst) in [("a network change", false), ("a burst", true)] {
+        let p = policy();
+        assert!(p.record_silent_refusal(host, PROMPT, T0));
+        assert!(p.record_silent_refusal(host, PROMPT, T0 + GRACE_SECS));
+        let over = T0 + GRACE_SECS + SHORT_PIN_SECS;
+        assert_eq!(p.classify(host, over), Decision::Intercept, "{name}");
+        // On a network that intercepts HTTPS the proxy cannot trust its server either.
+        assert!(p.learn_upstream_untrusted(host, over));
+        assert_eq!(p.classify(host, over + 1), learned);
+        if burst {
+            assert!(p.learn_upstream_untrusted("news.example", over + 10));
+            assert!(!p.learn_upstream_untrusted("mail.example", over + 20));
+        } else {
+            p.on_network_change(over + 30);
+        }
+        assert_eq!(p.classify(host, over + 31), Decision::Intercept, "{name}");
+        assert!(hosts(&p).is_empty(), "{name}");
+        // What its clients had taught is still there: the next refusal moves it up to
+        // thirty days, where without it the host would start over with a minute.
+        assert!(p.record_silent_refusal(host, PROMPT, over + 60), "{name}");
+        assert_eq!(p.classify(host, over + 60 + PIN_LIFETIME_SECS - 1), learned);
+    }
+}
