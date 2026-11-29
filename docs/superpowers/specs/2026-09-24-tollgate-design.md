@@ -1553,7 +1553,8 @@ the app measured either. Where this section disagrees with earlier sections, it 
 - **Three figures are counted from now on**, shown under Diagnostics and in a problem
   report's "Tunnel work" row:
   - the processor time of the tunnel process since it started (`getrusage`, user and
-    system time of all threads; `Stats.cpu_ms`, read when the statistics are);
+    system time of all threads; the FFI call `process_cpu_ms`, which the tunnel makes
+    when it reports its statistics);
   - the bytes carried between clients and the proxy, both ways, on intercepted
     connections (`bytes_intercepted`) and on connections passed through
     (`bytes_passthrough`), counted on the client's side of each connection;

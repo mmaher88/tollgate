@@ -78,6 +78,7 @@ fn free_functions_have_the_expected_swift_names() {
             "func validateHostPattern(",
             "func validateHostPattern(pattern: String) throws",
         ),
+        ("func processCpuMs(", "func processCpuMs() -> UInt64"),
         (
             "func storedLearnedPins(",
             "func storedLearnedPins(dataDir: String) throws -> [LearnedPin]",
@@ -188,7 +189,6 @@ fn records_have_the_expected_swift_fields() {
             "bytesIntercepted:UInt64",
             "bytesPassthrough:UInt64",
             "connectionResets:UInt64",
-            "cpuMs:UInt64",
         ]
     );
     assert_eq!(

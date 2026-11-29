@@ -148,9 +148,6 @@ pub struct Stats {
     /// Times the upstream and DNS connections were dropped to be made anew (a wake, a
     /// change of network).
     pub connection_resets: u64,
-    /// Processor time the process has used since it started, in milliseconds. Not a
-    /// counter of the engine: `Engine::stats` reads it from the system.
-    pub cpu_ms: u64,
 }
 
 impl From<StatsSnapshot> for Stats {
@@ -173,7 +170,6 @@ impl From<StatsSnapshot> for Stats {
             bytes_intercepted: s.bytes_intercepted,
             bytes_passthrough: s.bytes_passthrough,
             connection_resets: s.connection_resets,
-            cpu_ms: 0,
         }
     }
 }
@@ -310,13 +306,7 @@ impl Engine {
     }
 
     pub fn stats(&self) -> Stats {
-        catch_panic(|| {
-            Ok(Stats {
-                cpu_ms: clock::process_cpu_ms(),
-                ..self.stats.snapshot().into()
-            })
-        })
-        .unwrap_or_default()
+        catch_panic(|| Ok(self.stats.snapshot().into())).unwrap_or_default()
     }
 
     /// The learned pins as JSON, the format of `learned-pins.json`.

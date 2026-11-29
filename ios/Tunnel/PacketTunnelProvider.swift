@@ -302,7 +302,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             tlsClientRejections: s.tlsClientRejections, tlsAbandonedAfterHandshake: s.tlsAbandonedAfterHandshake,
             tlsSilentRefusals: s.tlsSilentRefusals, cosmeticPages: s.cosmeticPages,
             bytesIntercepted: s.bytesIntercepted, bytesPassthrough: s.bytesPassthrough,
-            connectionResets: s.connectionResets, cpuMillis: s.cpuMs,
+            connectionResets: s.connectionResets, cpuMillis: processCpuMs(),
             httpsFilteringActive: engine.mitmActive(), availableMemoryBytes: os_proc_available_memory(),
             tunnelStartedAt: startedAt)
     }
