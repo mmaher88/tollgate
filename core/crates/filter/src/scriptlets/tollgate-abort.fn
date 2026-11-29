@@ -1,0 +1,17 @@
+function tollgateAbort() {
+  // Returns a function that stops the script that is running, by throwing an error whose
+  // message nothing else has. The page's own error handler is not shown that error.
+  const shared = tollgateAbort;
+  if (!shared.token) {
+    shared.token = 'tollgate-' + Math.random().toString(36).slice(2) + Date.now().toString(36);
+    const previous = window.onerror;
+    window.onerror = function (message) {
+      if (typeof message === 'string' && message.includes(shared.token)) return true;
+      if (typeof previous === 'function') return previous.apply(this, arguments);
+      return false;
+    };
+  }
+  return () => {
+    throw new ReferenceError(shared.token);
+  };
+}

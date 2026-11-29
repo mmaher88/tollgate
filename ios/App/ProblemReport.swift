@@ -57,6 +57,7 @@ struct ProblemReport {
         let filtering = config.mitmEnabled ? "on" : "off"
         let active = (tunnel.stats?.httpsFilteringActive ?? false) ? ", active in the tunnel" : ""
         rows.append(("HTTPS filtering", filtering + active))
+        rows.append(("Cosmetic filtering", config.cosmeticFiltering ? "on" : "off"))
         rows.append(("Certificate", certificate.evaluated ? (certificate.trusted ? "trusted" : "not trusted") : "not checked"))
         rows.append(("Built-in lists", enabled.isEmpty ? "none" : enabled.joined(separator: ", ")))
         rows.append(("Own lists and rules", "\(settings.custom.count) lists, \(settings.myRules.split(separator: "\n").count) rule lines"))
@@ -70,7 +71,7 @@ struct ProblemReport {
         }
         if let stats = tunnel.stats {
             rows.append(("DNS", "\(stats.dnsQueries) queries, \(stats.dnsBlocked) blocked, \(stats.dnsFailed) failed, \(stats.packetsDropped) packets dropped"))
-            rows.append(("Requests", "\(stats.httpRequests) seen, \(stats.httpBlocked) blocked"))
+            rows.append(("Requests", "\(stats.httpRequests) seen, \(stats.httpBlocked) blocked, \(stats.cosmeticPages) pages filtered"))
             rows.append(("Connections", "\(stats.connectionsIntercepted) filtered, \(stats.connectionsPassthrough) passed through"))
             rows.append(("Certificate refusals", "\(stats.tlsClientRejections) rejected, \(stats.tlsSilentRefusals) silent, \(stats.tlsAbandonedAfterHandshake) abandoned"))
             rows.append(("Tunnel memory available", ByteCountFormatter.string(fromByteCount: Int64(stats.availableMemoryBytes), countStyle: .memory)))

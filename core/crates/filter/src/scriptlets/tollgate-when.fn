@@ -1,0 +1,14 @@
+function tollgateWhen(state, run) {
+  // Runs once the document is `interactive` (its elements are there) or `complete`.
+  const reached = () => document.readyState === 'complete' || (state === 'interactive' && document.readyState !== 'loading');
+  if (reached()) {
+    run();
+    return;
+  }
+  const check = () => {
+    if (!reached()) return;
+    document.removeEventListener('readystatechange', check);
+    run();
+  };
+  document.addEventListener('readystatechange', check);
+}

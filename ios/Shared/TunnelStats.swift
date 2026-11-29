@@ -19,6 +19,8 @@ struct TunnelStats: Codable, Equatable {
     /// Clients that hung up during the TLS handshake, without an alert, after the
     /// certificate reached them: how an app that pins certificates may refuse it.
     var tlsSilentRefusals: UInt64 = 0
+    /// Pages that got the stylesheet and the script of cosmetic filtering.
+    var cosmeticPages: UInt64 = 0
     var httpsFilteringActive = false
     var availableMemoryBytes = 0
     /// When the tunnel process that answered was created. Unlike the heartbeat file, it

@@ -23,7 +23,7 @@ fn the_groups_make_up_the_bundled_list_in_order() {
         .collect();
     assert_eq!(joined, bundled_passthrough());
     let sizes = BundledGroup::ALL.map(|group| group.patterns().len());
-    assert_eq!(sizes, [24, 183, 423, 3, 6, 6, 3, 3]);
+    assert_eq!(sizes, [24, 183, 423, 8, 6, 6, 3, 4]);
 }
 
 #[test]
@@ -46,6 +46,8 @@ fn each_host_falls_in_the_group_of_its_source() {
         (BundledGroup::Banks, "pay.google.com"),
         (BundledGroup::Banks, "api.braintreegateway.com"),
         (BundledGroup::SilentRefusers, "api.x.com"),
+        (BundledGroup::SilentRefusers, "i.instagram.com"),
+        (BundledGroup::SilentRefusers, "test-gateway.instagram.com"),
         (BundledGroup::DeviceManagement, "i.manage.microsoft.com"),
         (BundledGroup::DeclaredPins, "api.atlassian.com"),
         (BundledGroup::ReportedPins, "mmg.whatsapp.net"),
@@ -54,6 +56,10 @@ fn each_host_falls_in_the_group_of_its_source() {
             "meta-ohttp-relay-prod.fastly-edge.com",
         ),
         (BundledGroup::LearnedPins, "scontent.xx.fbcdn.net"),
+        (
+            BundledGroup::LearnedPins,
+            "scontent-fra3-1.cdninstagram.com",
+        ),
     ] {
         for other in BundledGroup::ALL {
             assert_eq!(
@@ -77,7 +83,7 @@ fn every_entry_is_a_canonical_pattern() {
 fn entries_are_unique_and_the_snapshot_is_complete() {
     let unique: HashSet<&str> = bundled_passthrough().iter().copied().collect();
     assert_eq!(unique.len(), bundled_passthrough().len());
-    assert_eq!(bundled_passthrough().len(), 651);
+    assert_eq!(bundled_passthrough().len(), 657);
 }
 
 #[test]
@@ -207,6 +213,9 @@ fn leaves_ordinary_hosts_alone() {
         "api.viber.com",
         "graph.facebook.com",
         "www.facebook.com",
+        "www.instagram.com",
+        "instagram.com",
+        "www.threads.com",
         "connect.facebook.net",
         "fbcdn.net",
         "googlehomefoyer-pa.googleapis.com",

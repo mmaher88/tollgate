@@ -23,6 +23,8 @@ pub struct Stats {
     /// our certificate reached them. Pinning apps do; so do clients that no longer need
     /// the connection.
     pub tls_silent_refusals: AtomicU64,
+    /// Pages that got the stylesheet and the script of cosmetic filtering.
+    pub cosmetic_pages: AtomicU64,
 }
 
 /// A copy of every counter at one moment.
@@ -41,6 +43,7 @@ pub struct StatsSnapshot {
     pub tls_client_rejections: u64,
     pub tls_abandoned_after_handshake: u64,
     pub tls_silent_refusals: u64,
+    pub cosmetic_pages: u64,
 }
 
 impl Stats {
@@ -67,6 +70,7 @@ impl Stats {
             tls_client_rejections: get(&self.tls_client_rejections),
             tls_abandoned_after_handshake: get(&self.tls_abandoned_after_handshake),
             tls_silent_refusals: get(&self.tls_silent_refusals),
+            cosmetic_pages: get(&self.cosmetic_pages),
         }
     }
 }

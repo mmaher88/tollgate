@@ -1,0 +1,30 @@
+function tollgateTimer(name, needle, delay, change) {
+  // Wraps setTimeout or setInterval: for a call whose callback's text matches needle and
+  // whose delay matches, change(args) alters the call. delay: a number, a range a-b,
+  // either with a leading ! for "any other", or * (or nothing) for any.
+  const text = tollgatePattern(needle, true);
+  let low = null;
+  let high = null;
+  let within = true;
+  let spec = delay === undefined || delay === '*' ? '' : String(delay);
+  if (spec.charAt(0) === '!') {
+    within = false;
+    spec = spec.slice(1);
+  }
+  const range = /^(\d+(?:\.\d+)?)(?:-(\d+(?:\.\d+)?))?$/.exec(spec);
+  if (range) {
+    low = Number(range[1]);
+    high = range[2] === undefined ? low : Number(range[2]);
+  }
+  const sourceOf = Function.prototype.toString;
+  tollgateWrap(window, name, (target, self, args) => {
+    const callback = args[0];
+    let source = '';
+    try {
+      source = typeof callback === 'function' ? sourceOf.call(callback) : String(callback);
+    } catch (e) {}
+    const wait = Number(args[1]) || 0;
+    if (text.test(source) && (low === null || (wait >= low && wait <= high) === within)) change(args, wait);
+    return Reflect.apply(target, self, args);
+  });
+}

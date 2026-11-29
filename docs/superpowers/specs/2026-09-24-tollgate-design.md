@@ -26,8 +26,9 @@ decision below.
 
 ## Non-goals (for now)
 
-- Cosmetic filtering (element hiding, scriptlets). This needs HTML response rewriting and is
-  deferred until network filtering is solid.
+- HTML filtering (`##^`, which rewrites a page's HTML before the browser parses it).
+  (Cosmetic filtering itself, with scriptlets and procedural rules, was added on
+  2026-11-28; see "Cosmetic filtering, stage 1" to "stage 3" at the end.)
 - YouTube app ads (served in the same streams as the video; unreliable even with MITM).
 - App Store distribution. (TestFlight for the owner's own testers was added on 2026-11-28;
   see the README.)
@@ -1133,3 +1134,243 @@ earlier sections, this section wins.
   with pin learning, since other apps report to `graph.facebook.com`.
 - **A burst names its hosts.** The `silent refusals on <n> hosts within 10 s` line lists
   them, so that a log shows whether they are one app's.
+
+## Cosmetic filtering, stage 1: hiding (2026-11-28)
+
+Blocking a request leaves what was around it on the page: the frame an ad was in, a
+"disable your ad blocker" box, a cookie notice. The lists name those with cosmetic rules
+(`##selector`, `site.example##selector`, exceptions with `#@#`), which the engine used
+to skip. Stage 1 applies the ones that hide; scriptlets (`##+js(...)`, stage 2) and
+procedural rules and `:style()` (stage 3) are still skipped. Where this section disagrees
+with earlier sections, this section wins.
+
+- **The engine keeps cosmetic rules.** Lists are parsed with `RuleTypes::All`, and
+  adblock's `css-validation` feature checks every selector when the lists are compiled,
+  so a page is never handed one that could break out of its rule.
+  `FilterEngine::page_cosmetics(url)` gives a page's selectors (the rules for its site,
+  and the generic rules that are not keyed by one class or id), its exceptions and
+  whether a `$generichide` exception takes it out of generic hiding;
+  `FilterEngine::generic_selectors(classes, ids, exceptions)` gives the generic rules
+  keyed by a class or an id, of which a list has tens of thousands. `CompileReport` counts
+  the cosmetic rules. Measured with EasyList, EasyPrivacy, AdGuard Mobile Ads and the
+  cookie list below: 112,154 request rules and 54,657 cosmetic rules; `engine.dat` grows
+  from 4.8 MiB to 7.4 MiB (for what it takes in memory, see stage 2); a page's rules
+  take about 0.2 ms to look up and are about 900 selectors, 26 KB of CSS.
+- **A built-in cookie list.** EasyList Cookie List (`fanboy-cookiemonster.txt`) joins the
+  built-in request lists: mostly cosmetic rules for cookie and consent notices. Notices
+  that only a click dismisses, or that lock scrolling, need stages 2 and 3.
+- **The proxy adds two elements to a page** (`crate::cosmetic`, `crate::inject`): a
+  stylesheet and a script, both served by the proxy itself under `/.tollgate/1/` on the
+  page's own origin. Requests under `/.tollgate/` are answered by the proxy and never
+  forwarded, whatever the settings, and are not counted or filtered as the page's
+  traffic.
+  - A page is the response to a request whose `Sec-Fetch-Dest` is `document`, `iframe` or
+    `frame` (so a browser's or a web view's navigation, never an app's API call), with
+    `GET` or `POST` and without `Range`, that turns out to be `text/html` with a body and
+    is not a download. Not when its host, or for a frame the host of the page around it,
+    is on the allowlist; not while less than 8 MiB of memory is available; not XHTML or
+    UTF-16.
+  - For such a request the proxy asks the server for `gzip` (or `identity` when the
+    client takes no gzip), since it can decode nothing else, decodes the body as it
+    streams (`crate::gunzip`, on miniz_oxide, 16 KiB of output at a time so that a small
+    body cannot unfold into a large allocation) and sends it on uncompressed: the client
+    is on the same device. A response in another encoding passes unchanged.
+    `Content-Length`, `Content-Encoding`, `Accept-Ranges` and digests of the body are
+    removed.
+  - The elements go right after the `<head>` tag, or, in a page without one, before its
+    first tag or text, where the HTML parser makes a head for them. Only the start of
+    the page is held back to find the place, at most 64 KiB; a page that does not show
+    it by then, or does not start with markup, passes unchanged. The addition is under
+    300 bytes (450 with the element of stage 2) and holds no URL, so a `<meta charset>`
+    after it stays within the first
+    1024 bytes, where browsers look for it.
+  - `hide.css` holds the page's selectors, one rule each
+    (`selector{display:none!important}`), so one the browser does not know costs only
+    itself. A stylesheet in the head holds rendering back until it has loaded, so what
+    it hides never shows. The page is named by the request's `Referer`, which the link
+    asks for in full (`referrerpolicy="unsafe-url"`); without one, the rules of the
+    site's front page apply, which differ only by exceptions for single pages.
+  - `page.js` collects the classes and ids the page uses, as it loads and as it changes
+    (a `MutationObserver`), and posts the new ones to `selectors`, at most 2,000 of each
+    at a time; the answer is the generic rules they bring, which the script adds to a
+    constructed stylesheet (`adoptedStyleSheets`). It stops when the answer is not the
+    proxy's (the site is no longer filtered), after three failed requests, when the page
+    is exempt from generic rules, and after 40,000 names. What it posts stays on the
+    device.
+  - All three answers are `no-store`: the next page load gets the lists as they are
+    then.
+- **Content-Security-Policy.** A policy (`Content-Security-Policy` and `-Report-Only`,
+  each policy of each header) that would refuse the elements or the script's requests is
+  widened by exactly that (`crate::csp`): only `style-src-elem`, `script-src-elem` and
+  `connect-src` are touched, and where a wider directive decides (`style-src`,
+  `script-src`, `default-src`) the narrow one is added with its sources, so nothing else
+  it covers changes. The elements get in by a nonce, random for every page, which admits
+  nothing else; a directive that allows inline code with `'unsafe-inline'` gets `'self'`
+  instead, since a nonce would switch that off and break the page, and `'self'` gives
+  away nothing where inline code may already do anything. The script's requests get
+  `'self'` in `connect-src`. A `304` gets the same treatment, because a browser may take
+  its headers for the page it has cached. A policy in a `<meta>` element is not changed;
+  the elements come before it in the page, so they load, but it can refuse the script's
+  requests, and then only `hide.css` applies.
+- **Body errors.** A body the proxy changes can fail in the proxy (damaged gzip), so
+  bodies now carry `Box<dyn Error + Send + Sync>` instead of `hyper::Error`. A forwarded
+  body's hyper error is boxed as it is, so a stream reset still reaches the client with
+  the server's reason.
+- **Settings.** `cosmetic_filtering` in the config (default true; "Hide page elements"
+  under Settings, Blocking) switches the additions off; a change restarts the tunnel like
+  any other. An allowed site gets nothing hidden. Home shows "Pages filtered"
+  (`Stats.cosmetic_pages`: pages that got the elements), and a problem report has the
+  setting and the counter.
+- **Not covered.** Pages over plain `http://` (browsers send no `Sec-Fetch-Dest` there);
+  pages a service worker builds from files it fetched itself; hosts that are passed
+  through. A page a browser cached with the elements keeps asking for them: with
+  filtering off the requests reach the site, which answers `404`, and the script stops at
+  the first such answer.
+- **Checked in a browser.** `tooling/scripts/browser-check.sh` loads a fixture page
+  through the proxy in Chromium (`core/crates/mitm/tests/browser.rs` serves it), without a
+  policy and with five kinds of policy as a header and two as `<meta>`, and checks which
+  elements end up hidden, that the page's own script still runs and that the policy
+  refused nothing. Safari is checked on the device.
+
+## Cosmetic filtering, stage 2: scriptlets (2026-11-28)
+
+Hiding does not get rid of a notice that locks the page until it is answered, and it
+does nothing about a script that refuses to show the page to an ad blocker. Lists handle
+both with scriptlet rules, `site.example##+js(name, arguments)`: a named piece of
+JavaScript that runs on the page before the page's own scripts. Stage 2 runs them.
+Where this section disagrees with earlier sections, this section wins.
+
+- **The scriptlets are Tollgate's own** (`core/crates/filter/src/scriptlets/`, MIT like
+  the rest). The names, aliases and arguments are uBlock Origin's, since those are what
+  the lists are written for; its code is GPLv3 and is not used, and nobody publishes a
+  bundle of it that could be downloaded like a list. 32 scriptlets, each one function in
+  a `.js` file, with the functions they share in `.fn` files:
+  - answering a notice: `set-cookie`, `set-cookie-reload`, `trusted-set-cookie`,
+    `trusted-set-cookie-reload`, `remove-cookie`, `set-local-storage-item`,
+    `set-session-storage-item`, their `trusted-` forms, `trusted-click-element`;
+  - properties: `set-constant`, `trusted-set-constant`, `abort-on-property-read`,
+    `abort-on-property-write`, `abort-current-script`, `abort-on-stack-trace`;
+  - timers, windows, listeners, eval: `no-setTimeout-if`, `no-setInterval-if`,
+    `nano-setTimeout-booster`, `nano-setInterval-booster`, `no-window-open-if`,
+    `addEventListener-defuser`, `noeval-if`, `noeval`, `nowebrtc`;
+  - requests: `no-fetch-if`, `no-xhr-if`, `json-prune`;
+  - the page's elements and text: `remove-attr`, `remove-class`, `remove-node-text`,
+    `replace-node-text`.
+
+  Of the scriptlet rules in the lists of 2026-11-28 these cover 2,164 of 2,165 in uBlock
+  filters – Cookie Notices, 9,149 of 9,656 in uBlock filters and 94 of 95 in AdGuard
+  Mobile Ads. A rule for a scriptlet Tollgate does not have does nothing.
+- **Trust.** The `trusted-` scriptlets act for the visitor with values the list chooses:
+  any cookie, any stored item, a click on any element. As in uBlock Origin, only a
+  trusted list can use them: `EngineList::trusted` in the filter crate, `ListInput.trusted`
+  over FFI. The built-in uBlock list and My rules are trusted; a list added by address
+  never is, and its `trusted-` rules do nothing. Trust is a permission bit that the engine
+  keeps with each rule, so it survives `engine.dat`.
+- **The engine.** The scriptlets are given to adblock as resources each time an engine
+  is made or loaded (they are not part of `engine.dat`). `PageCosmetics::script` is what
+  a page runs: each function its rules need once, then one call for each rule inside
+  `try`, all wrapped in a function in strict mode so that no name is left on the page.
+  `#@#+js(name)` takes a scriptlet off a site, `#@#+js()` all of them.
+- **Directives.** A list's `!#if`, `!#else` and `!#endif` are now read
+  (`crate::preprocess`), where the engine used to take the rules of every branch, those
+  written for another browser included. Tollgate answers as uBlock Origin on a mobile
+  browser: `ext_ublock` and `env_mobile` hold and nothing else does, so of
+  `!#if cap_html_filtering` ... `!#else` ... it takes the scriptlet in the second
+  branch.
+- **The proxy.** A page whose rules give it a script gets one more element, first in
+  the head: `<script src="/.tollgate/1/scriptlets.js">`, with the nonce and without
+  `async`, so that it runs before anything after it in the page. The proxy serves the
+  script for the page named by the referrer, `no-store`. A page without scriptlet rules
+  gets no such element, since it would hold the page's scripts back for nothing. The
+  Content-Security-Policy is widened as in stage 1; the element is one more script
+  element.
+- **Memory.** With every built-in list `engine.dat` is 7.7 MiB. Loaded in a fresh
+  process on Linux it takes 8.1 MiB of resident memory, and 8.8 MiB after 2,000 request
+  checks and a few page lookups. That is just over the 8 MiB the revised budget gives
+  the engine, a figure that was the top of what the network rules alone took when it was
+  set (5.8 to 8 MiB), so the Rust total is about 29 MiB instead of 28, against the
+  35 MiB target and the 50 MiB at which iOS ends the tunnel. With uBlock filters as
+  well (built in since the section after stage 3): 9.4 MiB, 10.2 MiB and 10.8 MiB.
+- **A second cookie list.** uBlock filters – Cookie Notices joins the built-in lists,
+  trusted: 0.3 MiB more in `engine.dat`. It is what
+  answers the notices that hiding cannot remove. Its rules choose the answer: a consent
+  cookie that says no where the site takes one, a click on "reject" where there is such
+  a button, and "accept" where a site offers nothing else (the Guardian's notice is one
+  of those).
+- **Settings.** "Hide page elements" switches scriptlets off together with hiding.
+- **Checked in a browser.** `tooling/scripts/browser-check.sh` also loads a page whose
+  own scripts do what each scriptlet is there to stop or change (31 checks, among them
+  that an inline script emptied by `remove-node-text` does not run and that
+  `trusted-click-element` clicks in the order of its rule) and reads the results.
+
+## Cosmetic filtering, stage 3: procedural rules (2026-11-28)
+
+The last kind of cosmetic rule: those that pick elements by more than a CSS selector, and
+those that do something other than hide. Where this section disagrees with earlier
+sections, this section wins.
+
+- **What is applied.** For a page's site (the engine takes no such rule for every site):
+  - picking: `:has-text()`, `:matches-attr()`, `:matches-css()`, `:matches-css-before()`,
+    `:matches-css-after()`, `:matches-path()`, `:min-text-length()`, `:upward()` and
+    `:xpath()`, chained, with plain selectors before, between and after them;
+  - doing: nothing (hide), `:style()`, `:remove()`, `:remove-attr()`, `:remove-class()`.
+- **Styles for a plain selector are a stylesheet's work.** `selector:style(declarations)`
+  goes into `hide.css` as `selector{declarations}`, with the page's other rules and as
+  early. The engine refuses declarations that could load something (`url()`); Tollgate
+  also leaves out those with a brace, which would end the rule they are put in.
+  `PageCosmetics::styles`.
+- **The rest is the page script's.** `PageCosmetics::procedural` holds the page's other
+  rules as the engine writes them, one JSON object each
+  (`{"selector": [{"type", "arg"}, ...], "action": {"type", "arg"}}`), and the proxy
+  puts them into `page.js` when it serves it for that page, so they are there when the
+  script starts and need no request of their own (and work under a
+  Content-Security-Policy in a `<meta>` element, which can refuse the script's
+  requests). The script applies them at once, when the page has loaded and whenever the
+  page changes, at most ten times a second and for at most a tenth of the time: a pass
+  that took long makes the next one wait ten times as long.
+- **Hiding and styling leave the page's own styles alone.** An element a rule picks gets
+  an attribute whose name is made up for each page load, and the script's stylesheet has
+  the rules for it (`display:none!important`, or the rule's declarations). An element
+  that no longer matches gets the attribute taken off again.
+- **Not applied.** A procedural operator inside `:has()` or `:not()`, and `:others()`,
+  `:watch-attr()`, `:matches-media()` and `:matches-prop()`: the engine passes such a
+  rule on as a plain selector, which a browser does not know and drops. A rule with a
+  step the script does not know is left out as a whole, never applied in part.
+- **Checked in a browser.** The fixture page of `tooling/scripts/browser-check.sh` has an
+  element for each operator and each action, one of them added after the page loaded,
+  and the check runs under every Content-Security-Policy of the fixture.
+
+## Threads, and uBlock filters built in (2026-11-28)
+
+From the second problem report sent from the app (build 58): the Threads app did not
+work. Where this section disagrees with earlier sections, this section wins.
+
+- **An app that pins several hosts at once is never learned.** The report's log has, eleven
+  times in eight and a half hours, `silent refusals on 4 hosts within 10 s` naming
+  Instagram's API hosts (`gateway.`, `graph.`, `i.` and `test-gateway.instagram.com`,
+  once `i-fallback.`), which the Threads app uses too, and 4,580 silent refusals in all.
+  The apps open these hosts together and hang up on Tollgate's certificate for each, so
+  every refusal was part of a burst, which the policy takes for a common cause and
+  learns nothing from: once two of the hosts were learned and taken back at once.
+  The five hosts join the `SilentRefusers` group, as the X app's did, and
+  `*.cdninstagram.com`, the apps' media hosts, joins `LearnedPins` (the log learned
+  `scontent.cdninstagram.com` after `BadCertificate`). `www.instagram.com`, the site in
+  a browser, stays filtered. With the five passed through, another host the apps pin is
+  refused by itself and learned by the ordinary rules. The burst rule is unchanged: the
+  same log shows it taking back a pin for a host of the ChatGPT app, which hangs up on
+  several hosts at once and completes its handshakes a moment later, so does not pin.
+  Which it is, a pinning app or a common cause, shows in the hosts the burst line names.
+- **uBlock filters is a built-in list**, trusted, from `filters.min.txt`: `filters.txt`
+  pulls its parts in with `!#include`, which the app does not follow, and would bring a
+  quarter of the rules. It is the list with most of the scriptlet rules (9,657, of which
+  the scriptlets cover 95%). `engine.dat` is 9.4 MiB with it.
+- **What the engine costs on the phone.** The report gives the first figures from the
+  device with cosmetic rules: right after the tunnel started, 41.1 MB were available
+  with the 7.7 MiB `engine.dat` of build 58, against 44.3 to 44.4 MB with the 4.6 MiB
+  one of the builds before, so the engine costs about the size of its file there, and
+  uBlock filters about 1.8 MB more. After five and a half hours of use 34.2 MB were
+  available. The tunnel stops intercepting new connections under 8 MiB.
+- **Checked against the lists.** For every site that a scriptlet rule, a procedural rule
+  or a rule with an action names in the six request lists (27,812 sites), the script and
+  the rules a page would get parse as JavaScript; 495 of those pages, the best known sites
+  among them, were run in Chromium with their scripts and threw nothing.

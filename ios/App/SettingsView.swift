@@ -3,6 +3,8 @@ import UIKit
 
 struct SettingsView: View {
     @EnvironmentObject private var lists: ListUpdater
+    @EnvironmentObject private var tunnel: TunnelController
+    @State private var cosmeticFiltering = CoreConfig.load().cosmeticFiltering
     @State private var allowCount = 0
     @State private var passthroughCount = 0
     @State private var enabledLists = 0
@@ -18,10 +20,12 @@ struct SettingsView: View {
                         LabeledContent("Filter lists", value: "\(enabledLists) enabled")
                     }
                     NavigationLink("My rules") { MyRulesView() }
+                    Toggle("Hide page elements", isOn: $cosmeticFiltering)
+                        .onChange(of: cosmeticFiltering) { _, enabled in applyCosmeticFiltering(enabled) }
                 } header: {
                     Text("Blocking")
                 } footer: {
-                    Text("Lists update automatically about once a day.")
+                    Text("Lists update automatically about once a day. Hiding page elements removes what the lists name on a page, such as the space an ad left or a cookie notice, and answers the notices that have to be answered, on sites loaded through HTTPS filtering.")
                 }
 
                 Section {
@@ -64,8 +68,24 @@ struct SettingsView: View {
         }
     }
 
+    /// Saves the setting and restarts the tunnel with it, as for HTTPS filtering.
+    private func applyCosmeticFiltering(_ enabled: Bool) {
+        var config = CoreConfig.load()
+        guard config.cosmeticFiltering != enabled else { return }
+        config.cosmeticFiltering = enabled
+        do {
+            try config.save()
+        } catch {
+            tunnel.showError("Hide page elements: \(error.localizedDescription)")
+            cosmeticFiltering = !enabled
+            return
+        }
+        Task { await tunnel.restartIfRunning() }
+    }
+
     private func reload() {
         let config = CoreConfig.load()
+        cosmeticFiltering = config.cosmeticFiltering
         allowCount = config.allowlist.count
         passthroughCount = config.passthrough.count
         let settings = ListSettings.load()
@@ -99,7 +119,7 @@ struct FilterListsView: View {
                     )) {
                         VStack(alignment: .leading) {
                             Text(list.name)
-                            Text(list.target == .dns ? "Domains" : "Requests")
+                            Text(list.target == .dns ? "Domains" : "Requests and page elements")
                                 .font(.caption).foregroundStyle(.secondary)
                         }
                     }

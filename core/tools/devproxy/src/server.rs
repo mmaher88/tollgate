@@ -66,7 +66,7 @@ async fn compile(args: &Args, data_dir: &str) -> Result<(), String> {
         let text = load_source(&fetcher, &spec.source).await?;
         log::info!("{}: {} bytes", spec.source, text.len());
         let (format, target) = match spec.kind {
-            ListKind::Url => (ListFormat::Adblock, ListTarget::Url),
+            ListKind::Url | ListKind::TrustedUrl => (ListFormat::Adblock, ListTarget::Url),
             ListKind::Dns | ListKind::DnsExempting => (ListFormat::Adblock, ListTarget::Dns),
             ListKind::Hosts => (ListFormat::Hosts, ListTarget::Dns),
         };
@@ -76,12 +76,14 @@ async fn compile(args: &Args, data_dir: &str) -> Result<(), String> {
             format,
             target,
             exempt_sensitive_hosts: spec.kind == ListKind::DnsExempting,
+            trusted: spec.kind == ListKind::TrustedUrl,
         });
     }
     let report = compile_lists(inputs, data_dir.to_string()).map_err(|e| e.to_string())?;
     log::info!(
-        "compiled {} network rules ({} bytes) and {} DNS names ({} bytes)",
+        "compiled {} network rules and {} cosmetic rules ({} bytes) and {} DNS names ({} bytes)",
         report.network_rules,
+        report.cosmetic_rules,
         report.engine_bytes,
         report.domain_entries,
         report.domains_bytes
@@ -155,6 +157,7 @@ impl DevProxy {
         let ctx = Arc::new(ProxyContext {
             policy: Arc::new(policy),
             filter: ArcSwapOption::new(filter.map(Arc::new)),
+            cosmetic: config.cosmetic_filtering,
             // The same set as the DNS responder, like the tunnel.
             domains: ArcSwapOption::new(domains.clone()),
             ca: Arc::new(ca),

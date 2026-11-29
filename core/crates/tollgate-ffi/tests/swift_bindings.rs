@@ -136,8 +136,9 @@ fn records_have_the_expected_swift_fields() {
         struct_fields(&swift, "LearnedPin"),
         ["host:String", "learnedAt:UInt64"]
     );
-    // ios/App/ListUpdater.swift builds ListInput by these labels, leaving out the last one
-    // for My rules, which needs its default.
+    // ios/App/ListUpdater.swift builds ListInput by these labels, leaving out the last two
+    // for My rules' DNS half and `exemptSensitiveHosts` for its other half, which need the
+    // defaults.
     assert_eq!(
         struct_fields(&swift, "ListInput"),
         [
@@ -146,15 +147,22 @@ fn records_have_the_expected_swift_fields() {
             "format:ListFormat",
             "target:ListTarget",
             "exemptSensitiveHosts:Bool",
+            "trusted:Bool",
         ]
     );
-    let defaulted = declarations(&swift, "exemptSensitiveHosts: Bool =");
-    assert!(
-        defaulted
-            .iter()
-            .any(|line| line.contains("exemptSensitiveHosts:Bool=false)")),
-        "{defaulted:?}"
-    );
+    for (parameter, default) in [
+        (
+            "exemptSensitiveHosts: Bool =",
+            "exemptSensitiveHosts:Bool=false,",
+        ),
+        ("trusted: Bool =", "trusted:Bool=false)"),
+    ] {
+        let defaulted = declarations(&swift, parameter);
+        assert!(
+            defaulted.iter().any(|line| line.contains(default)),
+            "{defaulted:?}"
+        );
+    }
     assert_eq!(
         struct_fields(&swift, "DnsRecord"),
         ["rtype:UInt16", "rclass:UInt16", "ttl:UInt32", "data:Data"]
@@ -176,6 +184,7 @@ fn records_have_the_expected_swift_fields() {
             "tlsClientRejections:UInt64",
             "tlsAbandonedAfterHandshake:UInt64",
             "tlsSilentRefusals:UInt64",
+            "cosmeticPages:UInt64",
         ]
     );
     assert_eq!(

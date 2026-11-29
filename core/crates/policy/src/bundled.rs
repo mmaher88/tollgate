@@ -284,7 +284,19 @@ static SILENT_REFUSERS: &[&str] = &[
     // X (formerly Twitter), iOS app com.atebits.Tweetie2 12.29 on iOS 27.0.1, device log of
     // 2026-09-30: every intercepted API connection was cancelled in the app's certificate
     // check ("Cancelled during verify block", task error -999), without a TLS alert.
-    "*.twimg.com", "*.twitter.com", "*.x.com",
+    // Instagram's API hosts, which the Threads app uses too. Device log of 2026-11-28 (a
+    // problem report from build 58, "Threads not working", iOS 27.2.1): eleven times in
+    // eight and a half hours "silent refusals on 4 hosts within 10 s ... have a common
+    // cause", nine of them on gateway., graph., i. and test-gateway.instagram.com, one with
+    // i-fallback.instagram.com and one with a Google host in the place of graph.; once
+    // right after "learned certificate pin for gateway.instagram.com after 3 silent
+    // refusals" and the same for test-gateway., both of which the burst took back. The apps
+    // open these hosts together, so every refusal was part of a burst and none could be
+    // learned. Only the hosts in the log: www.instagram.com, the site in a browser, stays
+    // filtered, and with these passed through, another host the apps pin is refused by
+    // itself and learned.
+    "*.twimg.com", "*.twitter.com", "*.x.com", "gateway.instagram.com", "graph.instagram.com",
+    "i-fallback.instagram.com", "i.instagram.com", "test-gateway.instagram.com",
 ];
 
 #[rustfmt::skip]
@@ -352,5 +364,9 @@ static LEARNED_PINS: &[&str] = &[
     // filtering. Meta's API hosts (graph., gateway. and web.facebook.com in the same log)
     // are left to pin learning: other apps report to graph.facebook.com, where filtering
     // can block them, until a Meta app on the device makes it a pin.
-    "*.fna.fbcdn.net", "*.xx.fbcdn.net", "meta-ohttp-relay-prod.fastly-edge.com",
+    // The same log, and the same reason, for Instagram's and Threads' media: "learned
+    // certificate pin for scontent.cdninstagram.com after BadCertificate", one host of a
+    // family with one for each of Meta's sites (scontent-<site>.cdninstagram.com).
+    "*.cdninstagram.com", "*.fna.fbcdn.net", "*.xx.fbcdn.net",
+    "meta-ohttp-relay-prod.fastly-edge.com",
 ];

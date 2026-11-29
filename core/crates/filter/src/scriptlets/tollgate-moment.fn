@@ -1,0 +1,8 @@
+function tollgateMoment(value) {
+  // Fills in the placeholders a trusted rule may use for the time of the visit.
+  const now = new Date();
+  return String(value)
+    .replace('$now$', String(now.getTime()))
+    .replace('$currentDate$', now.toUTCString())
+    .replace('$currentISODate$', now.toISOString());
+}

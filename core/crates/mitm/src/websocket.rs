@@ -16,7 +16,7 @@ use hyper_util::rt::TokioIo;
 use rustls::pki_types::ServerName;
 use tokio::sync::OwnedSemaphorePermit;
 
-use crate::body::{Body, DoneBody, empty, status};
+use crate::body::{Body, DoneBody, empty, incoming, status};
 use crate::http::strip_hop_by_hop;
 use crate::limits::{H1_MAX_BUF, MAX_HEADERS};
 use crate::proxy::State;
@@ -92,7 +92,7 @@ async fn upgrade(
         parts.uri = uri;
     }
     parts.version = Version::HTTP_11;
-    let upstream_request = Request::from_parts(parts, body.boxed_unsync());
+    let upstream_request = Request::from_parts(parts, incoming(body));
 
     let mut response = match sender.send_request(upstream_request).await {
         Ok(response) => response,
@@ -103,7 +103,7 @@ async fn upgrade(
     };
     if response.status() != StatusCode::SWITCHING_PROTOCOLS {
         strip_hop_by_hop(response.headers_mut());
-        return response.map(|b| DoneBody::new(b, move || drop(permit)).boxed_unsync());
+        return response.map(|b| DoneBody::new(incoming(b), move || drop(permit)).boxed_unsync());
     }
     let upstream_upgrade = hyper::upgrade::on(&mut response);
     let authority = target.authority();

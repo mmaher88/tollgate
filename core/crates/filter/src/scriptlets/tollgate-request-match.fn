@@ -1,0 +1,16 @@
+function tollgateRequestMatch(conditions) {
+  // What "name:pattern name:pattern" (url when no name is given) says about a request:
+  // returns a function that is true for the requests all of whose named properties match.
+  const wanted = [];
+  for (const condition of String(conditions === undefined ? '' : conditions).split(/\s+/)) {
+    if (!condition) continue;
+    const colon = condition.indexOf(':');
+    const named = colon > 0 && /^[a-zA-Z]+$/.test(condition.slice(0, colon)) && !/^https?$/i.test(condition.slice(0, colon));
+    wanted.push({
+      name: named ? condition.slice(0, colon) : 'url',
+      pattern: tollgatePattern(named ? condition.slice(colon + 1) : condition, true),
+    });
+  }
+  return (request) =>
+    wanted.every((want) => request[want.name] !== undefined && request[want.name] !== null && want.pattern.test(request[want.name]));
+}

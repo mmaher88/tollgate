@@ -47,6 +47,9 @@ const REFUSED_LOG_INTERVAL: Duration = Duration::from_secs(60);
 pub struct ProxyContext {
     pub policy: Arc<Policy>,
     pub filter: ArcSwapOption<FilterEngine>,
+    /// Cosmetic filtering: pages on intercepted connections get a stylesheet and a script
+    /// that hide what the lists' cosmetic rules name (see `crate::cosmetic`).
+    pub cosmetic: bool,
     /// The DNS blocklist, the same one the tunnel's DNS responder uses. Clients using the
     /// proxy do not look names up themselves, so the proxy blocks those hosts itself: a
     /// `CONNECT` gets a connection whose requests are all answered as blocked (see

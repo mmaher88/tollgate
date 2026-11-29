@@ -6,13 +6,18 @@ struct FilterList: Identifiable {
     let name: String
     let url: URL
     let format: ListFormat
-    /// `.url` lists go into the request engine (engine.dat), `.dns` lists into the DNS
-    /// blocklist (domains.bin).
+    /// `.url` lists go into the request engine (engine.dat), which blocks requests and says
+    /// what to hide on pages; `.dns` lists go into the DNS blocklist (domains.bin).
     let target: ListTarget
     /// A `.dns` list whose blocks of hosts of sensitive services and banks the core leaves
     /// out (`ListInput.exemptSensitiveHosts`), so that a list added for wider coverage
     /// cannot break a bank or identity app by blocking its telemetry.
     var exemptSensitiveHosts = false
+    /// A `.url` list whose rules may use the scriptlets that act for the visitor with values
+    /// the list chooses, such as setting any cookie or clicking a button
+    /// (`ListInput.trusted`): uBlock Origin's own lists, as in uBlock Origin itself. A list
+    /// added by address never is.
+    var trusted = false
 }
 
 enum FilterLists {
@@ -33,6 +38,29 @@ enum FilterLists {
             id: "adguard-mobile", name: "AdGuard Mobile Ads",
             url: URL(string: "https://filters.adtidy.org/extension/ublock/filters/11.txt")!,
             format: .adblock, target: .url),
+        // uBlock Origin's own list: what the lists above miss or break, and most of the
+        // scriptlet rules there are, against pages that refuse to show themselves to an ad
+        // blocker. About 1.9 MB of text and 1.8 MB more in engine.dat. The flattened file:
+        // filters.txt pulls its parts in with !#include, which the app does not follow.
+        FilterList(
+            id: "ublock-filters", name: "uBlock filters",
+            url: URL(string: "https://ublockorigin.github.io/uAssets/filters/filters.min.txt")!,
+            format: .adblock, target: .url, trusted: true),
+        // Cookie and consent notices: mostly cosmetic rules, which hide the notice on the
+        // page, and some request rules for the scripts that show one. About 900 KB of
+        // text and 1 MB more in engine.dat.
+        FilterList(
+            id: "easylist-cookie", name: "EasyList Cookie List",
+            url: URL(string: "https://secure.fanboy.co.nz/fanboy-cookiemonster.txt")!,
+            format: .adblock, target: .url),
+        // The notices the list above cannot hide away: those that need an answer, which
+        // these rules give with scriptlets (a consent cookie set, a button clicked, and
+        // where a site offers no other way, "accept"). About 380 KB of text and 0.3 MB
+        // more in engine.dat.
+        FilterList(
+            id: "ublock-cookies", name: "uBlock filters – Cookie Notices",
+            url: URL(string: "https://ublockorigin.github.io/uAssets/filters/annoyances-cookies.txt")!,
+            format: .adblock, target: .url, trusted: true),
         FilterList(
             id: "adguard-dns", name: "AdGuard DNS filter",
             url: URL(string: "https://adguardteam.github.io/AdGuardSDNSFilter/Filters/filter.txt")!,

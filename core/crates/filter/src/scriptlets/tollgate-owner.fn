@@ -1,0 +1,50 @@
+function tollgateOnOwner(chain, install) {
+  // Calls install(owner, name) for the last property of a chain such as "a.b.c", starting
+  // at window, as soon as the object that owns it exists: now, or when the page assigns it.
+  const names = String(chain).split('.');
+  const holds = (value) => (typeof value === 'object' && value !== null) || typeof value === 'function';
+  // The getters put in place here, so that a second chain through the same property
+  // adds to the first one's watch.
+  const shared = tollgateOnOwner;
+  if (!shared.getters) shared.getters = new WeakSet();
+  const visit = (owner, index) => {
+    const name = names[index];
+    if (index === names.length - 1) {
+      install(owner, name);
+      return;
+    }
+    let value;
+    try {
+      value = owner[name];
+    } catch (e) {
+      return;
+    }
+    if (holds(value)) visit(value, index + 1);
+    const own = Object.getOwnPropertyDescriptor(owner, name);
+    if (own && !own.configurable) return;
+    const earlier = own && own.get && shared.getters.has(own.get) ? own : null;
+    // An accessor of the browser's or the page's is left as it is.
+    if (own && (own.get || own.set) && !earlier) return;
+    const get = function () {
+      return earlier ? earlier.get.call(this) : value;
+    };
+    shared.getters.add(get);
+    Object.defineProperty(owner, name, {
+      configurable: true,
+      enumerable: own ? own.enumerable : true,
+      get,
+      set(assigned) {
+        if (earlier) earlier.set.call(this, assigned);
+        else value = assigned;
+        if (holds(assigned)) {
+          try {
+            visit(assigned, index + 1);
+          } catch (e) {}
+        }
+      },
+    });
+  };
+  try {
+    visit(window, 0);
+  } catch (e) {}
+}

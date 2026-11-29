@@ -9,11 +9,15 @@ struct CoreConfig: Codable, Equatable {
     var passthrough: [String] = []
     /// Host patterns where nothing is blocked.
     var allowlist: [String] = []
+    /// Cosmetic filtering: on pages loaded through HTTPS filtering, what the lists'
+    /// cosmetic rules name is hidden (the space an ad left, a cookie notice).
+    var cosmeticFiltering = true
 
     enum CodingKeys: String, CodingKey {
         case mitmEnabled = "mitm_enabled"
         case passthrough
         case allowlist
+        case cosmeticFiltering = "cosmetic_filtering"
     }
 
     init() {}
@@ -23,6 +27,8 @@ struct CoreConfig: Codable, Equatable {
         mitmEnabled = try container.decodeIfPresent(Bool.self, forKey: .mitmEnabled) ?? false
         passthrough = try container.decodeIfPresent([String].self, forKey: .passthrough) ?? []
         allowlist = try container.decodeIfPresent([String].self, forKey: .allowlist) ?? []
+        // On in a config saved before the setting existed, as in the core.
+        cosmeticFiltering = try container.decodeIfPresent(Bool.self, forKey: .cosmeticFiltering) ?? true
     }
 
     static let fileName = "config.json"

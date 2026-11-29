@@ -7,8 +7,8 @@ use tollgate_ffi::{
 use tollgate_filter::{DOMAINS_FILE, DomainSet, ENGINE_FILE, FilterEngine, Verdict};
 use tollgate_policy::BundledGroup;
 
-const URL_RULES: &str =
-    "! Title: test URL list\n||ads.example^\n||tracker.example^$third-party\n/banner/*$image\n";
+const URL_RULES: &str = "! Title: test URL list\n||ads.example^\n||tracker.example^$third-party\n\
+                         /banner/*$image\n##.ad-frame\nnews.example##.cookie-notice\n";
 const DNS_RULES: &str = "! Title: test DNS list\n||dns-block.example^\n@@||ok.dns-block.example^\n";
 const HOSTS: &str = "# test hosts\n0.0.0.0 hosts-block.example\n127.0.0.1 localhost\n";
 
@@ -23,6 +23,7 @@ fn input(name: &str, text: &str, format: ListFormat, target: ListTarget) -> List
         format,
         target,
         exempt_sensitive_hosts: false,
+        trusted: false,
     }
 }
 
@@ -59,6 +60,7 @@ fn url_lists_feed_the_engine_and_dns_lists_the_blocklist() {
     )
     .unwrap();
     assert_eq!(report.network_rules, 3);
+    assert_eq!(report.cosmetic_rules, 2);
     assert_eq!(report.domain_entries, 3 + EXTRAS_ENTRIES);
     assert_eq!(
         report.engine_bytes,
@@ -122,10 +124,11 @@ fn no_lists_give_an_empty_engine_and_the_extras_alone() {
     assert_eq!(
         (
             report.network_rules,
+            report.cosmetic_rules,
             report.domain_entries,
             report.domains_bytes
         ),
-        (0, EXTRAS_ENTRIES, 40 + 8 * EXTRAS_ENTRIES)
+        (0, 0, EXTRAS_ENTRIES, 40 + 8 * EXTRAS_ENTRIES)
     );
     assert!(tmp.path().join(ENGINE_FILE).exists());
     assert!(tmp.path().join(DOMAINS_FILE).exists());
@@ -284,6 +287,51 @@ fn exempting_lists_leave_sensitive_and_bank_hosts_unblocked() {
     ] {
         assert!(domains.is_blocked(&host), "{host}");
     }
+}
+
+#[test]
+fn only_a_trusted_list_gets_the_scriptlets_that_act_for_the_visitor() {
+    let rules = "example.com##+js(trusted-click-element, #reject)\n\
+                 example.com##+js(set-constant, ads, false)\n\
+                 !#if env_firefox\nexample.com##+js(nowebrtc)\n!#endif\n";
+    let script = |trusted: bool| {
+        let tmp = tempfile::tempdir().unwrap();
+        let list = ListInput {
+            trusted,
+            ..input("cookies", rules, ListFormat::Adblock, ListTarget::Url)
+        };
+        let report = compile_lists(vec![list], tmp.path().to_str().unwrap().to_string()).unwrap();
+        // The rule for another browser is not counted, and not compiled.
+        assert_eq!(report.cosmetic_rules, 2);
+        FilterEngine::load(&tmp.path().join(ENGINE_FILE))
+            .unwrap()
+            .page_cosmetics("https://example.com/")
+            .script
+    };
+    let trusted = script(true);
+    assert!(trusted.contains("tollgateTrustedClickElement(\"#reject\")"));
+    assert!(trusted.contains("tollgateSetConstant(\"ads\", \"false\")"));
+    assert!(!trusted.contains("tollgateNoWebRTC"));
+    let other = script(false);
+    assert!(!other.contains("tollgateTrustedClickElement"));
+    assert!(other.contains("tollgateSetConstant(\"ads\", \"false\")"));
+}
+
+#[test]
+fn a_dns_list_cannot_be_trusted() {
+    let tmp = tempfile::tempdir().unwrap();
+    let list = ListInput {
+        trusted: true,
+        ..input("dns", DNS_RULES, ListFormat::Adblock, ListTarget::Dns)
+    };
+    let result = compile_lists(vec![list], tmp.path().to_str().unwrap().to_string());
+    assert_eq!(
+        result,
+        Err(TollgateError::Config {
+            message: "list \"dns\" is trusted with scriptlets, which only a request list has"
+                .to_string()
+        })
+    );
 }
 
 #[test]

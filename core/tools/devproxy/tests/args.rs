@@ -30,6 +30,8 @@ fn every_option_is_read() {
         "config.json",
         "--url-list",
         "easylist.txt",
+        "--trusted-url-list",
+        "cookies.txt",
         "--dns-list",
         "https://example.com/dns.txt",
         "--hosts-list",
@@ -50,6 +52,10 @@ fn every_option_is_read() {
                 ListSpec {
                     kind: ListKind::Url,
                     source: "easylist.txt".to_string()
+                },
+                ListSpec {
+                    kind: ListKind::TrustedUrl,
+                    source: "cookies.txt".to_string()
                 },
                 ListSpec {
                     kind: ListKind::Dns,
@@ -89,6 +95,9 @@ fn default_lists_expand_in_place() {
             ListKind::Url,
             ListKind::Url,
             ListKind::Url,
+            ListKind::TrustedUrl,
+            ListKind::Url,
+            ListKind::TrustedUrl,
             ListKind::Dns,
             ListKind::Hosts,
             ListKind::DnsExempting,

@@ -57,6 +57,7 @@ pub fn compile_into(dir: &TempDir, url_rules: &str, dns_rules: &str) {
             format: ListFormat::Adblock,
             target: ListTarget::Url,
             exempt_sensitive_hosts: false,
+            trusted: false,
         },
         ListInput {
             name: "dns".to_string(),
@@ -64,6 +65,7 @@ pub fn compile_into(dir: &TempDir, url_rules: &str, dns_rules: &str) {
             format: ListFormat::Adblock,
             target: ListTarget::Dns,
             exempt_sensitive_hosts: false,
+            trusted: false,
         },
     ];
     compile_lists(lists, path(dir)).unwrap();

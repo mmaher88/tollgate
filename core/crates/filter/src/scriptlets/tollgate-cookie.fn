@@ -1,0 +1,32 @@
+function tollgateCookie(name, value, options) {
+  // Sets a cookie for the page's site, unless it is already set to that value. Returns
+  // true when it was set. options: expires (a Date), path ('' for /, 'none' for the
+  // page's own), domain, secure, keep (leave an existing cookie alone), reload.
+  const read = () => {
+    for (const pair of document.cookie.split(';')) {
+      const at = pair.indexOf('=');
+      if (at !== -1 && pair.slice(0, at).trim() === name) return pair.slice(at + 1).trim();
+    }
+    return undefined;
+  };
+  // What a cookie's value cannot hold as it is: controls, spaces, quotes, commas,
+  // semicolons, backslashes and anything outside ASCII.
+  if (/[^\x21\x23-\x2b\x2d-\x3a\x3c-\x5b\x5d-\x7e]/.test(value)) value = encodeURIComponent(value);
+  const before = read();
+  if (before === value || (before !== undefined && options.keep)) return false;
+  let cookie = name + '=' + value;
+  if (options.expires) cookie += '; expires=' + options.expires.toUTCString();
+  const path = options.path === undefined || options.path === '' ? '/' : options.path;
+  if (path === '/') cookie += '; path=/';
+  else if (path !== 'none') return false;
+  if (options.domain) cookie += '; domain=' + options.domain;
+  if (options.secure || /^__(Host|Secure)-/.test(name)) cookie += '; Secure';
+  try {
+    document.cookie = cookie;
+  } catch (e) {
+    return false;
+  }
+  const set = read() === value;
+  if (set && options.reload) window.location.reload();
+  return set;
+}

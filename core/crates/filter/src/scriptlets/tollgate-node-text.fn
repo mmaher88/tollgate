@@ -1,0 +1,63 @@
+function tollgateNodeText(nodeName, pattern, replacement, extras) {
+  // Rewrites text as the page is built: in the text nodes of elements named nodeName
+  // (#text for any), what pattern matches becomes replacement. extras are name, value
+  // pairs: condition or includes (the text must also match it), sedCount (stop after
+  // that many rewrites), stay (go on after the page is loaded), quitAfter (stop after
+  // that many milliseconds).
+  const wanted = String(nodeName || '').toLowerCase();
+  if (!wanted) return;
+  const options = {};
+  for (let i = 0; i + 1 < extras.length; i += 2) options[extras[i]] = extras[i + 1];
+  const delimited = /^\/(.+)\/([a-z]*)$/.exec(pattern === undefined ? '' : pattern);
+  let find;
+  try {
+    if (delimited) find = new RegExp(delimited[1], delimited[2]);
+    else if (pattern) find = new RegExp(String(pattern).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+    else find = /^[\s\S]*$/;
+  } catch (e) {
+    return;
+  }
+  const condition = tollgatePattern(options.condition !== undefined ? options.condition : options.includes);
+  const limit = Number(options.sedCount) || 0;
+  let count = 0;
+  let observer = null;
+  const stop = () => {
+    if (observer) observer.disconnect();
+    observer = null;
+  };
+  const edit = (node) => {
+    const before = node.nodeValue;
+    if (!condition.test(before)) return;
+    find.lastIndex = 0;
+    if (!find.test(before)) return;
+    find.lastIndex = 0;
+    const after = before.replace(find, replacement);
+    if (after === before) return;
+    node.nodeValue = after;
+    count += 1;
+    if (limit && count >= limit) stop();
+  };
+  const consider = (node) => {
+    if (node.nodeType === 3) {
+      const parent = node.parentNode;
+      if (wanted === '#text' || (parent && parent.nodeName.toLowerCase() === wanted)) edit(node);
+    } else if (node.nodeType === 1 && node.nodeName.toLowerCase() === wanted) {
+      for (const child of node.childNodes) {
+        if (child.nodeType === 3) edit(child);
+      }
+    }
+  };
+  observer = new MutationObserver((records) => {
+    for (const record of records) {
+      for (const node of record.addedNodes) {
+        if (!observer) return;
+        consider(node);
+      }
+    }
+  });
+  observer.observe(document, { childList: true, subtree: true });
+  const walker = document.createTreeWalker(document, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node && observer; node = walker.nextNode()) consider(node);
+  if (!options.stay) tollgateWhen('interactive', () => setTimeout(stop, 0));
+  if (Number(options.quitAfter) > 0) setTimeout(stop, Number(options.quitAfter));
+}

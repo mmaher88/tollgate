@@ -1,0 +1,115 @@
+function tollgateConstant(chain, raw, shape, trusted) {
+  // Makes the property a chain names read as a fixed value, whatever the page assigns
+  // to it. A list that is not trusted can only name harmless values.
+  if (!chain || raw === undefined) return;
+  let value;
+  switch (raw) {
+    case 'undefined':
+      value = undefined;
+      break;
+    case 'false':
+      value = false;
+      break;
+    case 'true':
+      value = true;
+      break;
+    case 'null':
+      value = null;
+      break;
+    case 'yes':
+    case 'no':
+      value = raw;
+      break;
+    case '':
+    case 'emptyStr':
+      value = '';
+      break;
+    case 'emptyArr':
+      value = [];
+      break;
+    case 'emptyObj':
+      value = {};
+      break;
+    case 'noopFunc':
+      value = function () {};
+      break;
+    case 'trueFunc':
+      value = function () {
+        return true;
+      };
+      break;
+    case 'falseFunc':
+      value = function () {
+        return false;
+      };
+      break;
+    case 'noopPromiseResolve':
+      value = function () {
+        return Promise.resolve();
+      };
+      break;
+    case 'noopPromiseReject':
+      value = function () {
+        return Promise.reject();
+      };
+      break;
+    default:
+      if (/^-?\d+$/.test(raw)) {
+        value = Number(raw);
+        if (!trusted && Math.abs(value) > 32767) return;
+      } else if (!trusted) {
+        return;
+      } else if (raw.charAt(0) === '{' && raw.charAt(raw.length - 1) === '}') {
+        try {
+          value = JSON.parse(raw).value;
+        } catch (e) {
+          return;
+        }
+      } else {
+        value = raw;
+      }
+  }
+  const fixed = value;
+  if (shape === 'asFunction') {
+    value = function () {
+      return fixed;
+    };
+  } else if (shape === 'asCallback') {
+    value = function () {
+      return function () {
+        return fixed;
+      };
+    };
+  } else if (shape === 'asResolved') {
+    value = Promise.resolve(fixed);
+  } else if (shape === 'asRejected') {
+    value = Promise.reject(fixed);
+    value.catch(() => {});
+  }
+  // A value of another kind than the rule's says the property is not what the rule
+  // expects: it is then left to the page.
+  const other = (seen) =>
+    !trusted && seen !== undefined && seen !== null && value !== undefined && value !== null && typeof seen !== typeof value;
+  tollgateOnOwner(chain, (owner, name) => {
+    const own = Object.getOwnPropertyDescriptor(owner, name);
+    if (own && !own.configurable) return;
+    let current;
+    try {
+      current = owner[name];
+    } catch (e) {}
+    if (other(current)) return;
+    let yielded = false;
+    let assigned;
+    Object.defineProperty(owner, name, {
+      configurable: true,
+      enumerable: own ? own.enumerable : true,
+      get() {
+        return yielded ? assigned : value;
+      },
+      set(next) {
+        if (other(next)) yielded = true;
+        assigned = next;
+      },
+    });
+  });
+}

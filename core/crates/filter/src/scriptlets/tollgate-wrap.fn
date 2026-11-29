@@ -1,0 +1,7 @@
+function tollgateWrap(owner, name, call) {
+  // Puts call(original, self, args) in the place of the function owner[name]. A proxy, so
+  // that the function still looks like the browser's own.
+  const original = owner && owner[name];
+  if (typeof original !== 'function') return;
+  owner[name] = new Proxy(original, { apply: call });
+}
