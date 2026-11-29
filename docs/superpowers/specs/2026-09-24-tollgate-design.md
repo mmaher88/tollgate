@@ -1464,13 +1464,15 @@ gone.
   nothing is forgotten, for what happened elsewhere. `Policy::on_network_change` still
   drops the pins learned from upstream failures, which a captive portal can cause, and
   nothing else. The alert rule is unchanged.
-- **How soon a client hangs up.** The proxy notes when a client's `CONNECT` reached it.
-  A silent refusal less than `SILENT_PROMPT_MS` = 300 ms after that is prompt: the client
-  looked at the certificate and gave up at once, as a certificate check does (Messenger
-  about 9 ms after our leaf reached it, the X app within 60 ms of starting its check).
-  It cannot be a race lost to cellular under Connectivity Assist, which iOS starts only
-  when the attempt through the proxy is not ready after about 350 ms. A later hang-up
-  may be that lost race, a suspended client or a slow check.
+- **How soon a client hangs up.** The proxy notes when a client's `CONNECT` reached it,
+  on a clock that keeps counting while the device sleeps. A silent refusal less than
+  `SILENT_PROMPT_MS` = 300 ms after that is prompt: the client looked at the certificate
+  and gave up at once, as a certificate check does (Messenger about 9 ms after our leaf
+  reached it, the X app within 60 ms of starting its check). It cannot be a race lost
+  to cellular under Connectivity Assist, which iOS starts only when the attempt through
+  the proxy is not ready after about 350 ms, nor a client that was suspended in its
+  handshake and hangs up when the device wakes. A later hang-up may be either, or a slow
+  check.
 - **The rules**, for a silent refusal of a host that is not passed through:
   - A client completed a handshake for the host in the last 10 minutes: only a flood
     counts, as before, within 60 seconds and with at least 5 times as many refusals as
@@ -1496,12 +1498,20 @@ gone.
   before. A client that completes a handshake for a host whose passthrough ran out
   takes back what single refusals alone had taught about it; what a flood, three
   seconds, an alert or an upstream failure taught is kept, since another client's trust
-  does not contradict it.
+  does not contradict it. A single refusal leaves what is pending for the host as it
+  is, so its second still counts toward three, and a first alert still pairs with the
+  next. An upstream pin that a burst or a network change takes back gives the host back
+  what its clients had taught before. A step that lies ahead of the clock counts for no
+  longer than it lasts, and for an hour at most, so a clock set back does not stretch a
+  minute into an hour.
 - **Saved.** `learned-pins.json` keeps its format for the 30-day pins in force, and gets a
   `records` list for the rest: hosts on a lower step, and hosts remembered after their
   passthrough ran out. A build from before does not read the list, so it never takes a
   minute's passthrough for a pin. Settings lists the hosts passed through for a day or
-  for 30; one in its minute is not listed.
+  for 30; one in its minute is not listed. At most 1,024 hosts are held that are not
+  passed through for a day or more; when there are more, one whose passthrough ran out
+  goes first, the lowest step and then the oldest, and one passed through for a day or
+  more never does.
 - **In the log.** Each step is one info line with the evidence: `<host> hung up on our
   certificate <n> ms after connecting, and no client has trusted it for that host:
   passing it through for 60 s`, `learned certificate pin for <host> ...: passing it

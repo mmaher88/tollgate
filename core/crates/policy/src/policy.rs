@@ -71,14 +71,15 @@ pub const UPSTREAM_SUPPRESS_SECS: u64 = 10 * 60;
 pub const UPSTREAM_RECENT_SECS: u64 = 5 * 60;
 
 /// A silent refusal is prompt when the client hangs up on our certificate less than this
-/// long after its `CONNECT` reached the proxy: it looked at the certificate and gave up at
-/// once, as an app's certificate check does (Messenger cancelled about 9 ms after it
-/// received our leaf, the X app within 60 ms of starting its check). The other known cause
-/// of a hang-up during the handshake cannot be this quick: with Connectivity Assist on,
-/// iOS starts a second attempt over cellular only when the attempt through the proxy is
-/// not ready after about 350 ms, and cancels the proxied one when the other wins. A
-/// hang-up later than this may be that lost race, a client suspended in its handshake, or
-/// an app whose check is slow, and is learned from only under the stricter rules (see
+/// long after its `CONNECT` reached the proxy, time the device slept included: it looked
+/// at the certificate and gave up at once, as an app's certificate check does (Messenger
+/// cancelled about 9 ms after it received our leaf, the X app within 60 ms of starting
+/// its check). The other known causes of a hang-up during the handshake cannot be this
+/// quick. With Connectivity Assist on, iOS starts a second attempt over cellular only
+/// when the attempt through the proxy is not ready after about 350 ms, and cancels the
+/// proxied one when the other wins. And a client suspended in its handshake hangs up when
+/// the device wakes. A hang-up later than this may be either of those, or an app whose
+/// check is slow, and is learned from only under the stricter rules (see
 /// [`SILENT_REFUSALS`] and [`SILENT_FLOOD_SECS`]).
 pub const SILENT_PROMPT_MS: u64 = 300;
 /// Silent refusals of the same host in this many different seconds, all within
@@ -292,9 +293,13 @@ impl Entry {
         }
     }
 
-    /// Whether the host is passed through at `now`.
+    /// Whether the host is passed through at `now`. A time ahead of the clock counts for
+    /// no longer than the step itself lasts, and for [`CLOCK_TOLERANCE_SECS`] at most, so
+    /// that a clock set back does not turn a minute of grace into an hour.
     fn live(self, now: u64) -> bool {
-        within(self.at, now, passthrough_secs(self.level) - 1)
+        let lasts = passthrough_secs(self.level);
+        let ahead = self.at.saturating_sub(now);
+        ahead <= CLOCK_TOLERANCE_SECS.min(lasts) && now.saturating_sub(self.at) < lasts
     }
 
     /// Whether the passthrough has run out, not so long ago that it is forgotten.
@@ -389,6 +394,17 @@ impl FloodCounts {
     }
 }
 
+/// A pin learned from an upstream failure.
+#[derive(Clone)]
+struct UpstreamPin {
+    host: String,
+    /// When it was learned.
+    at: u64,
+    /// What the host's clients had taught before, which the pin replaced and taking it
+    /// back restores.
+    before: Option<Entry>,
+}
+
 #[derive(Default)]
 struct Learning {
     /// Host to what its clients' refusals taught: whether it is passed through, for how
@@ -397,9 +413,9 @@ struct Learning {
     /// Host to the time of its last rejection that did not make it a pin.
     recent: HashMap<String, u64>,
     /// Pins learned from upstream failures in the last [`UPSTREAM_RECENT_SECS`] of this
-    /// session, oldest first, with the time each was learned, so a burst or a network
-    /// change can take them back. Not saved: only fresh pins are taken back.
-    upstream: Vec<(String, u64)>,
+    /// session, oldest first, so a burst or a network change can take them back. Not
+    /// saved: only fresh pins are taken back.
+    upstream: Vec<UpstreamPin>,
     /// Upstream failures teach nothing before this time (after a burst).
     upstream_suppressed_until: Option<u64>,
     /// Host to the different seconds of its silent refusals in the last
@@ -440,7 +456,7 @@ impl Learning {
         self.recent.remove(host);
         self.silent_pending.remove(host);
         self.silent_flood.remove(host);
-        self.upstream.retain(|(pending, _)| pending != host);
+        self.upstream.retain(|pin| pin.host != host);
     }
 
     /// Makes `host` a learned pin at `now`, as an alert or an upstream failure does.
@@ -464,7 +480,12 @@ impl Learning {
             strong: strong || before.is_some_and(|entry| entry.strong),
             lapsed: false,
         };
-        self.settle(host);
+        // A single refusal passes the host through for a short time only, so what else
+        // is pending for it (its refusals in other seconds, a first alert) still counts
+        // when that is over.
+        if strong {
+            self.settle(host);
+        }
         if !self.entries.contains_key(host) {
             self.make_room_for_entry(now);
         }
@@ -472,35 +493,40 @@ impl Learning {
         entry
     }
 
-    /// Keeps the hosts that are not learned pins in force (those passed through for less
-    /// than a pin's lifetime, and those remembered after their passthrough ran out) to
-    /// [`MAX_RECENT_REJECTIONS`], by dropping the one learned longest ago. Learned pins in
-    /// force are never dropped.
+    /// Keeps the hosts that are not passed through for a day or more (those in their
+    /// minute of grace, and those remembered after their passthrough ran out) to
+    /// [`MAX_RECENT_REJECTIONS`], by dropping the one that matters least: one whose
+    /// passthrough ran out before one in its minute, among those the lowest step, and then
+    /// the one learned longest ago. A host passed through for a day or more is never
+    /// dropped.
     fn make_room_for_entry(&mut self, now: u64) {
-        let minor = |entry: &Entry| entry.level < PIN || !entry.live(now);
+        let minor = |entry: &Entry| entry.level < SHORT_PIN || !entry.live(now);
         if self.entries.values().filter(|entry| minor(entry)).count() < MAX_RECENT_REJECTIONS {
             return;
         }
-        let oldest = self
+        let least = self
             .entries
             .iter()
             .filter(|(_, entry)| minor(entry))
-            .min_by_key(|(_, entry)| entry.at)
+            .min_by_key(|(_, entry)| (entry.live(now), entry.level, entry.at))
             .map(|(host, _)| host.clone());
-        if let Some(oldest) = oldest {
-            self.entries.remove(&oldest);
+        if let Some(least) = least {
+            self.entries.remove(&least);
         }
     }
 
-    /// Removes `host`'s pin if it is still the one learned at `at` from an upstream
-    /// failure.
-    fn take_back(&mut self, host: &str, at: u64) -> bool {
-        let learned = self.entries.get(host);
-        if learned.is_some_and(|entry| entry.level == PIN && entry.at == at) {
-            self.entries.remove(host);
-            return true;
+    /// Takes back `pin` if the host's pin is still the one learned from that upstream
+    /// failure, and puts back what its clients had taught before.
+    fn take_back(&mut self, pin: &UpstreamPin) -> bool {
+        let learned = self.entries.get(&pin.host);
+        if !learned.is_some_and(|entry| entry.level == PIN && entry.at == pin.at) {
+            return false;
         }
-        false
+        match pin.before {
+            Some(before) => self.entries.insert(pin.host.clone(), before),
+            None => self.entries.remove(&pin.host),
+        };
+        true
     }
 
     /// Whether upstream failures are ignored at `now`. A suppression that lies further
@@ -758,24 +784,24 @@ impl Policy {
         }
         learning
             .upstream
-            .retain(|(_, at)| within(*at, now, UPSTREAM_RECENT_SECS));
-        let burst: Vec<(String, u64)> = learning
+            .retain(|pin| within(pin.at, now, UPSTREAM_RECENT_SECS));
+        let burst: Vec<UpstreamPin> = learning
             .upstream
             .iter()
-            .filter(|(_, at)| within(*at, now, UPSTREAM_BURST_SECS))
+            .filter(|pin| within(pin.at, now, UPSTREAM_BURST_SECS))
             .cloned()
             .collect();
-        let hosts: HashSet<&str> = burst.iter().map(|(host, _)| host.as_str()).collect();
+        let hosts: HashSet<&str> = burst.iter().map(|pin| pin.host.as_str()).collect();
         if hosts.len() + 1 >= UPSTREAM_BURST_HOSTS {
             let mut taken_back = 0;
-            for (host, at) in &burst {
-                if learning.take_back(host, *at) {
+            for pin in &burst {
+                if learning.take_back(pin) {
                     taken_back += 1;
                 }
             }
             learning
                 .upstream
-                .retain(|(_, at)| !within(*at, now, UPSTREAM_BURST_SECS));
+                .retain(|pin| !within(pin.at, now, UPSTREAM_BURST_SECS));
             learning.upstream_suppressed_until = Some(now + UPSTREAM_SUPPRESS_SECS);
             log::info!(
                 "upstream TLS failed for {UPSTREAM_BURST_HOSTS} hosts within \
@@ -786,8 +812,14 @@ impl Policy {
             );
             return false;
         }
+        // The host is not passed through, so what it holds is remembered from before.
+        let before = learning.entries.get(&key).copied();
         learning.learn_pin(&key, now);
-        learning.upstream.push((key, now));
+        learning.upstream.push(UpstreamPin {
+            host: key,
+            at: now,
+            before,
+        });
         true
     }
 
@@ -820,6 +852,9 @@ impl Policy {
     /// [`REFUSAL_MEMORY_SECS`]), it moves up: a single refusal by one step, the others by
     /// two, to [`PIN_LIFETIME_SECS`] at most. A client that completes a handshake for a
     /// host whose passthrough ran out takes back what single refusals alone had taught.
+    /// A single refusal leaves what is pending for the host as it is (its refusals in
+    /// other seconds, this one's too, and a first alert), so those still add up once the
+    /// minute is over.
     ///
     /// Pending refusals are not saved. Returns true when this refusal made the host pass
     /// through; false when it already did, `host` is empty, or the refusal did not
@@ -969,8 +1004,8 @@ impl Policy {
         let mut learning = self.lock();
         let upstream = std::mem::take(&mut learning.upstream);
         let mut dropped = 0;
-        for (host, at) in upstream {
-            if within(at, now, UPSTREAM_RECENT_SECS) && learning.take_back(&host, at) {
+        for pin in upstream {
+            if within(pin.at, now, UPSTREAM_RECENT_SECS) && learning.take_back(&pin) {
                 dropped += 1;
             }
         }

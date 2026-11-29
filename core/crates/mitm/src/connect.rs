@@ -38,7 +38,7 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
 use tokio::sync::OwnedSemaphorePermit;
 use tokio::time::Instant;
-use tollgate_common::clock::unix_secs;
+use tollgate_common::clock::{Reading, unix_secs};
 use tollgate_common::stats::Stats;
 use tollgate_policy::{Decision, PassthroughReason};
 
@@ -76,7 +76,7 @@ const BLOCKED_SLOT_RETRY: Duration = Duration::from_millis(10);
 pub(crate) async fn connect(state: &Arc<State>, request: Request<Incoming>) -> Response<Body> {
     // From here the age of a handshake the client refuses is counted (see
     // `tollgate_policy::SILENT_PROMPT_MS`): iOS started its attempt a moment before.
-    let received = Instant::now();
+    let received = Reading::now();
     let Some(authority) = request.uri().authority() else {
         return status(StatusCode::BAD_REQUEST);
     };
@@ -131,7 +131,7 @@ enum Plan {
     Sink(Blocked),
 }
 
-async fn inspect<C>(state: Arc<State>, mut client: C, host: String, port: u16, received: Instant)
+async fn inspect<C>(state: Arc<State>, mut client: C, host: String, port: u16, received: Reading)
 where
     C: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {

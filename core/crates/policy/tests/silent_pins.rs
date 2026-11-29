@@ -645,6 +645,39 @@ fn an_alert_pin_is_learned_as_before_and_no_handshake_takes_it_back() {
 }
 
 #[test]
+fn a_minute_of_grace_keeps_what_was_pending_for_the_host() {
+    // The refusal that gave the minute is one of three different seconds.
+    let p = policy();
+    let host = "api.pinned.example";
+    assert!(p.record_silent_refusal(host, PROMPT, T0));
+    assert!(!p.record_silent_refusal(host, LATE, T0 + GRACE_SECS));
+    assert!(p.record_silent_refusal(host, LATE, T0 + GRACE_SECS + 1));
+    // Dense refusals on top of the minute: thirty days.
+    assert!(passed(&p, host, T0 + GRACE_SECS + PIN_LIFETIME_SECS));
+
+    // A first alert before the minute still pairs with one after it.
+    let p = policy();
+    assert!(!p.record_client_rejection(host, RejectionKind::UnknownCa, T0));
+    assert!(p.record_silent_refusal(host, PROMPT, T0 + 5));
+    let after = T0 + 5 + GRACE_SECS;
+    assert!(p.record_client_rejection(host, RejectionKind::UnknownCa, after));
+    assert!(passed(&p, host, after + PIN_LIFETIME_SECS - 1));
+}
+
+#[test]
+fn a_clock_set_back_does_not_stretch_a_passthrough_beyond_its_own_time() {
+    let p = policy();
+    assert!(p.record_silent_refusal("grace.example", PROMPT, T0));
+    three_seconds(&p, "day.example", T0 - 2);
+    // Seen from a clock that was set back: the minute of grace counts while it lies at
+    // most a minute ahead, the day while it lies at most an hour ahead, as a pin does.
+    assert!(passed(&p, "grace.example", T0 - GRACE_SECS));
+    assert!(!passed(&p, "grace.example", T0 - GRACE_SECS - 1));
+    assert!(passed(&p, "day.example", T0 - 3_600));
+    assert!(!passed(&p, "day.example", T0 - 3_601));
+}
+
+#[test]
 fn many_hosts_refused_once_stay_bounded() {
     let p = policy();
     assert!(!p.record_client_rejection("pin.example", RejectionKind::UnknownCa, T0));
@@ -659,6 +692,23 @@ fn many_hosts_refused_once_stay_bounded() {
     assert!(!json.contains("\"h0.example\""));
     assert_eq!(hosts(&p), ["pin.example"]);
     assert!(passed(&p, "h2999.example", T0 + 2_999));
+    // A host passed through for a day is never dropped for hosts in their minute, and
+    // the ones whose minute is over go before the ones still in it.
+    let p = policy();
+    assert!(p.record_silent_refusal("app.example", PROMPT, T0));
+    assert!(p.record_silent_refusal("app.example", PROMPT, T0 + GRACE_SECS));
+    for i in 0..1_025u64 {
+        assert!(p.record_silent_refusal(&format!("h{i}.example"), PROMPT, T0 + 61 + i));
+    }
+    let end = T0 + 61 + 1_024;
+    assert!(passed(&p, "app.example", end));
+    assert_eq!(hosts(&p), ["app.example"]);
+    assert!(passed(&p, "h1024.example", end));
+    assert!(passed(&p, "h1000.example", end));
+    let json = p.learned_pins_json();
+    assert_eq!(json.matches("\"level\":1").count(), 1_024);
+    assert!(!json.contains("\"h0.example\""));
+    assert!(json.contains("\"h1.example\""));
     // Pending late refusals are bounded too, and the newest host's still count.
     let p = policy();
     for i in 0..3_000u64 {

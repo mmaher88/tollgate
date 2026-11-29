@@ -11,9 +11,8 @@ use rustls::sign::CertifiedKey;
 use rustls::{AlertDescription, ServerConfig};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::OwnedSemaphorePermit;
-use tokio::time::Instant;
 use tokio_rustls::TlsAcceptor;
-use tollgate_common::clock::unix_secs;
+use tollgate_common::clock::{Reading, unix_secs};
 use tollgate_common::stats::Stats;
 use tollgate_policy::RejectionKind;
 
@@ -88,14 +87,15 @@ pub(crate) fn server_config(
 }
 
 /// Holds `permit` until the client connection ends. `received` is when the client's
-/// `CONNECT` reached the proxy, from which the age of a refused handshake is counted.
+/// `CONNECT` reached the proxy, from which the age of a refused handshake is counted, on a
+/// clock that keeps counting while the device sleeps.
 pub(crate) async fn intercept<C>(
     state: Arc<State>,
     client: C,
     origin: Origin,
     leaf: Arc<CertifiedKey>,
     permit: OwnedSemaphorePermit,
-    received: Instant,
+    received: Reading,
 ) where
     C: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
@@ -167,7 +167,7 @@ fn report_handshake_failure<C>(
     name: &str,
     error: &io::Error,
     client: &FlightWatch<C>,
-    received: Instant,
+    received: Reading,
 ) {
     let Some(kind) = rejection_kind(error) else {
         if hung_up(error) && client.certificate_delivered() {
@@ -205,10 +205,12 @@ fn rejection_kind(error: &io::Error) -> Option<RejectionKind> {
 
 /// A client hung up during the handshake for `name` after our certificate reached it,
 /// with `error`: counted, and taught to the policy with how long after `received` it was.
-/// The policy decides whether the host is passed through, and says so in the log.
-fn report_silent_refusal(state: &State, name: &str, error: &io::Error, received: Instant) {
+/// Time the device slept counts: a client suspended in its handshake, which hangs up when
+/// the device wakes, did not hang up at once. The policy decides whether the host is
+/// passed through, and says so in the log.
+fn report_silent_refusal(state: &State, name: &str, error: &io::Error, received: Reading) {
     Stats::inc(&state.ctx.stats.tls_silent_refusals);
-    let age_ms = u64::try_from(received.elapsed().as_millis()).unwrap_or(u64::MAX);
+    let age_ms = Reading::now().total_ms.saturating_sub(received.total_ms);
     let policy = &state.ctx.policy;
     if !policy.record_silent_refusal(name, age_ms, unix_secs()) {
         log::debug!(
