@@ -1536,3 +1536,33 @@ gone.
   on the phone: the rules are checked by tests only.
 - **The public suffix list** is no longer used by the policy: it was added the same day
   for counting a burst in sites, and went with that rule.
+
+## What the tunnel costs, measured (2026-11-29)
+
+The owner sent the system's Battery screen: Tollgate at 29% of the day's use, flagged
+"Background activity for 4h 5m longer", on a day with more use than average and more
+video. The screen cannot tell how much of that is work the tunnel does and how much is
+the other apps' traffic, which iOS puts down to the process that carries it. Nothing in
+the app measured either. Where this section disagrees with earlier sections, it wins.
+
+- **What is known.** Every connection of every app goes through the proxy, video too,
+  and an intercepted one is decrypted and encrypted twice. The device woke the tunnel
+  about 28 times an hour through the night in the report's log (285 times in ten hours,
+  a median of 72 seconds apart), and at each wake the tunnel drops its DNS and idle
+  upstream connections and makes them anew when next needed.
+- **Three figures are counted from now on**, shown under Diagnostics and in a problem
+  report's "Tunnel work" row:
+  - the processor time of the tunnel process since it started (`getrusage`, user and
+    system time of all threads; `Stats.cpu_ms`, read when the statistics are);
+  - the bytes carried between clients and the proxy, both ways, on intercepted
+    connections (`bytes_intercepted`) and on connections passed through
+    (`bytes_passthrough`), counted on the client's side of each connection;
+  - the times the connections were reset (`connection_resets`): each wake and each
+    change of network.
+- **What they are for.** Processor time against the time the tunnel has run says whether
+  the tunnel itself is busy; against the bytes, what filtering a gigabyte costs; the
+  two byte counts, how much of the traffic is filtered at all. With them a change can be
+  judged before it is made: passing video hosts through (the lists have rules for
+  `googlevideo.com` on YouTube's site in a browser, which would be lost, and none that
+  apply inside the YouTube apps), or dropping connections at a wake only after a long
+  sleep.

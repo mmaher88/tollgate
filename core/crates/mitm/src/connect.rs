@@ -43,6 +43,7 @@ use tollgate_common::stats::Stats;
 use tollgate_policy::{Decision, PassthroughReason};
 
 use crate::body::{Body, blocked, status};
+use crate::count::Counted;
 use crate::filtering::{BlockedBy, domain_blocked_by};
 use crate::hello::{self, ClientHelloInfo, HelloError};
 use crate::http::bare_host;
@@ -436,6 +437,8 @@ where
     let idle = state.options.tunnel_idle_timeout;
     let resets = state.ctx.path_resets.subscribe();
     let local = upstream.local_addr().ok().map(|addr| addr.ip());
+    let stats = state.ctx.stats.clone();
+    let mut client = Counted::new(&mut client, stats, |stats| &stats.bytes_passthrough);
     let copy = copy_until_idle(&mut client, &mut upstream, idle);
     match until_path_gone(copy, resets, local, state.options.local_address_present).await {
         None => log::debug!("tunnel {host}:{port}: its network is gone, closing"),

@@ -523,8 +523,13 @@ async fn an_x_like_app_gets_through_on_its_retry() {
     let tcp = connect(s.proxy.addr, &s.target()).await;
     let tls = tls(tcp, config, host).await.unwrap();
     assert_eq!(peer_issuer(&tls), ORIGIN);
-    assert_eq!(s.proxy.stats().tls_client_rejections, 0);
-    assert_eq!(s.proxy.stats().tls_silent_refusals, 1);
+    let stats = s.proxy.stats();
+    assert_eq!(stats.tls_client_rejections, 0);
+    assert_eq!(stats.tls_silent_refusals, 1);
+    // Both connections are counted by what they carried: the refused handshake as
+    // intercepted bytes, the handshake with the origin as bytes passed through.
+    assert!(stats.bytes_intercepted > 500, "{stats:?}");
+    assert!(stats.bytes_passthrough > 500, "{stats:?}");
 }
 
 #[tokio::test]

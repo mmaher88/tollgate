@@ -74,6 +74,7 @@ struct ProblemReport {
             rows.append(("Requests", "\(stats.httpRequests) seen, \(stats.httpBlocked) blocked, \(stats.cosmeticPages) pages filtered"))
             rows.append(("Connections", "\(stats.connectionsIntercepted) filtered, \(stats.connectionsPassthrough) passed through"))
             rows.append(("Certificate refusals", "\(stats.tlsClientRejections) rejected, \(stats.tlsSilentRefusals) silent, \(stats.tlsAbandonedAfterHandshake) abandoned"))
+            rows.append(("Tunnel work", "\(stats.cpuTimeText) of processor time, \(TunnelStats.dataText(stats.bytesIntercepted)) filtered, \(TunnelStats.dataText(stats.bytesPassthrough)) passed through, \(stats.connectionResets) connection resets"))
             rows.append(("Tunnel memory available", ByteCountFormatter.string(fromByteCount: Int64(stats.availableMemoryBytes), countStyle: .memory)))
         }
         report.body += "\n\n| | |\n| --- | --- |\n"

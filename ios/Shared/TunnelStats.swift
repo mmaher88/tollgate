@@ -21,10 +21,33 @@ struct TunnelStats: Codable, Equatable {
     var tlsSilentRefusals: UInt64 = 0
     /// Pages that got the stylesheet and the script of cosmetic filtering.
     var cosmeticPages: UInt64 = 0
+    /// Bytes the tunnel carried on connections it filters, which it decrypts and encrypts
+    /// again, and on connections it passes through, which it only copies.
+    var bytesIntercepted: UInt64 = 0
+    var bytesPassthrough: UInt64 = 0
+    /// Times the tunnel dropped its upstream and DNS connections to make them anew: each
+    /// wake of the device and each change of network.
+    var connectionResets: UInt64 = 0
+    /// Processor time the tunnel process has used since it started, in milliseconds.
+    var cpuMillis: UInt64 = 0
     var httpsFilteringActive = false
     var availableMemoryBytes = 0
     /// When the tunnel process that answered was created. Unlike the heartbeat file, it
     /// always comes from the process that is running, so a restart the app did not see
     /// (a jetsam kill and an on-demand restart while the app was suspended) still shows.
     var tunnelStartedAt: Date?
+
+    /// The processor time as "1h 02m 03s", "4m 05s" or "12s".
+    var cpuTimeText: String {
+        let seconds = cpuMillis / 1000
+        let (h, m, s) = (seconds / 3600, seconds / 60 % 60, seconds % 60)
+        if h > 0 { return String(format: "%lluh %02llum %02llus", h, m, s) }
+        if m > 0 { return String(format: "%llum %02llus", m, s) }
+        return "\(s)s"
+    }
+
+    /// A byte count as "1.2 GB".
+    static func dataText(_ bytes: UInt64) -> String {
+        ByteCountFormatter.string(fromByteCount: Int64(clamping: bytes), countStyle: .file)
+    }
 }

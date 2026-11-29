@@ -185,6 +185,10 @@ fn records_have_the_expected_swift_fields() {
             "tlsAbandonedAfterHandshake:UInt64",
             "tlsSilentRefusals:UInt64",
             "cosmeticPages:UInt64",
+            "bytesIntercepted:UInt64",
+            "bytesPassthrough:UInt64",
+            "connectionResets:UInt64",
+            "cpuMs:UInt64",
         ]
     );
     assert_eq!(

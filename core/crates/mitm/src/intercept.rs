@@ -16,6 +16,7 @@ use tollgate_common::clock::{Reading, unix_secs};
 use tollgate_common::stats::Stats;
 use tollgate_policy::RejectionKind;
 
+use crate::count::Counted;
 use crate::flight::FlightWatch;
 use crate::http::{authority, bare_host};
 use crate::idle::{self, Activity};
@@ -102,6 +103,8 @@ pub(crate) async fn intercept<C>(
     let _permit = permit;
     Stats::inc(&state.ctx.stats.connections_intercepted);
     let acceptor = TlsAcceptor::from(server_config(&state, leaf, HTTP_ALPN));
+    let stats = state.ctx.stats.clone();
+    let client = Counted::new(client, stats, |stats| &stats.bytes_intercepted);
     let accept = acceptor.accept(FlightWatch::new(client)).into_fallible();
     let handshake = tokio::time::timeout(state.options.handshake_timeout, accept).await;
     let tls = match handshake {

@@ -26,6 +26,9 @@ fn snapshot_copies_each_counter_into_its_own_field() {
         &stats.tls_abandoned_after_handshake,
         &stats.tls_silent_refusals,
         &stats.cosmetic_pages,
+        &stats.bytes_intercepted,
+        &stats.bytes_passthrough,
+        &stats.connection_resets,
     ];
     for (i, counter) in counters.iter().enumerate() {
         counter.fetch_add(i as u64 + 1, Ordering::Relaxed);
@@ -47,6 +50,9 @@ fn snapshot_copies_each_counter_into_its_own_field() {
             tls_abandoned_after_handshake: 12,
             tls_silent_refusals: 13,
             cosmetic_pages: 14,
+            bytes_intercepted: 15,
+            bytes_passthrough: 16,
+            connection_resets: 17,
         }
     );
 }

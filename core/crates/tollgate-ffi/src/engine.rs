@@ -141,6 +141,16 @@ pub struct Stats {
     pub tls_silent_refusals: u64,
     /// Pages that got the stylesheet and the script of cosmetic filtering.
     pub cosmetic_pages: u64,
+    /// Bytes carried on intercepted connections, both ways, between clients and the proxy.
+    pub bytes_intercepted: u64,
+    /// Bytes carried on connections passed through.
+    pub bytes_passthrough: u64,
+    /// Times the upstream and DNS connections were dropped to be made anew (a wake, a
+    /// change of network).
+    pub connection_resets: u64,
+    /// Processor time the process has used since it started, in milliseconds. Not a
+    /// counter of the engine: `Engine::stats` reads it from the system.
+    pub cpu_ms: u64,
 }
 
 impl From<StatsSnapshot> for Stats {
@@ -160,6 +170,10 @@ impl From<StatsSnapshot> for Stats {
             tls_abandoned_after_handshake: s.tls_abandoned_after_handshake,
             tls_silent_refusals: s.tls_silent_refusals,
             cosmetic_pages: s.cosmetic_pages,
+            bytes_intercepted: s.bytes_intercepted,
+            bytes_passthrough: s.bytes_passthrough,
+            connection_resets: s.connection_resets,
+            cpu_ms: 0,
         }
     }
 }
@@ -296,7 +310,13 @@ impl Engine {
     }
 
     pub fn stats(&self) -> Stats {
-        catch_panic(|| Ok(self.stats.snapshot().into())).unwrap_or_default()
+        catch_panic(|| {
+            Ok(Stats {
+                cpu_ms: clock::process_cpu_ms(),
+                ..self.stats.snapshot().into()
+            })
+        })
+        .unwrap_or_default()
     }
 
     /// The learned pins as JSON, the format of `learned-pins.json`.
@@ -351,6 +371,7 @@ impl Engine {
     /// `Policy::on_network_change`). What clients' refusals taught is kept.
     pub fn reset_connections(&self) {
         let _ = catch_panic(|| {
+            tollgate_common::stats::Stats::inc(&self.stats.connection_resets);
             self.proxy.policy.on_network_change(clock::unix_secs());
             self.proxy.reset_upstream_connections();
             // Clone and release the lock at once, so stop() never waits on us.

@@ -72,6 +72,39 @@ impl Reading {
     }
 }
 
+/// The processor time this process has used since it started, in milliseconds: user and
+/// system time of all its threads. It says how much work the process did, where the time
+/// it was alive does not. 0 where it cannot be read.
+pub fn process_cpu_ms() -> u64 {
+    process_times().map_or(0, |(user, system)| {
+        millis(user).saturating_add(millis(system))
+    })
+}
+
+#[cfg(any(target_vendor = "apple", target_os = "linux", target_os = "android"))]
+fn process_times() -> Option<(Duration, Duration)> {
+    let mut usage = std::mem::MaybeUninit::<libc::rusage>::uninit();
+    // SAFETY: `usage` points to writable memory for one rusage, which getrusage fills in
+    // completely when it returns 0.
+    let rc = unsafe { libc::getrusage(libc::RUSAGE_SELF, usage.as_mut_ptr()) };
+    if rc != 0 {
+        return None;
+    }
+    // SAFETY: getrusage returned 0, so `usage` is initialized.
+    let usage = unsafe { usage.assume_init() };
+    let duration = |time: libc::timeval| {
+        let secs = u64::try_from(time.tv_sec).ok()?;
+        let micros = u32::try_from(time.tv_usec).ok()?;
+        Some(Duration::new(secs, micros.checked_mul(1_000)?))
+    };
+    Some((duration(usage.ru_utime)?, duration(usage.ru_stime)?))
+}
+
+#[cfg(not(any(target_vendor = "apple", target_os = "linux", target_os = "android")))]
+fn process_times() -> Option<(Duration, Duration)> {
+    None
+}
+
 fn millis(duration: Duration) -> u64 {
     u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
 }
@@ -136,6 +169,19 @@ fn clock_gettime(_: i32) -> Option<Duration> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn process_cpu_time_grows_with_work() {
+        let before = process_cpu_ms();
+        let mut sum = 0u64;
+        let started = Instant::now();
+        while started.elapsed() < Duration::from_millis(60) {
+            sum = sum.wrapping_mul(31).wrapping_add(std::hint::black_box(7));
+        }
+        std::hint::black_box(sum);
+        let used = process_cpu_ms() - before;
+        assert!(used >= 20, "{used} ms");
+    }
 
     #[test]
     fn a_reading_counts_awake_time_and_no_sleep_while_awake() {
