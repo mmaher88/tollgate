@@ -10,7 +10,8 @@ struct ReportView: View {
     @State private var details = ""
     @State private var includeLogs = true
     @State private var includeActivity = true
-    @State private var hasToken = ReportToken.load() != nil
+    /// Looked up in the keychain when the screen comes into sight (see `onAppear`).
+    @State private var hasToken = false
     @State private var tokenInput = ""
     @State private var working = false
     @State private var outcome: Outcome?

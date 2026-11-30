@@ -2,6 +2,12 @@ import Observation
 import SwiftUI
 
 /// Where in the app the owner is: the tab, and what is open on Home.
+///
+/// Both are written through bindings, by `TabView` and by `NavigationStack`, and an
+/// observable object tells its observers of every write, of the value it already had too.
+/// The iPad's tab view writes its selection back while it lays itself out: with plain
+/// properties each such write started another pass, and the app never drew a frame. So
+/// the setters here keep a value that has not changed to themselves.
 @MainActor
 @Observable
 final class AppRouter {
@@ -28,12 +34,16 @@ final class AppRouter {
         }
     }
 
-    var tab: Tab = .home
-    var homePath: [HomeRoute] = []
-
-    /// Opens Diagnostics from wherever the owner is.
-    func showDiagnostics() {
-        tab = .home
-        if homePath != [.diagnostics] { homePath = [.diagnostics] }
+    var tab: Tab {
+        get { selectedTab }
+        set { if newValue != selectedTab { selectedTab = newValue } }
     }
+
+    var homePath: [HomeRoute] {
+        get { pathOnHome }
+        set { if newValue != pathOnHome { pathOnHome = newValue } }
+    }
+
+    private var selectedTab = Tab.home
+    private var pathOnHome: [HomeRoute] = []
 }

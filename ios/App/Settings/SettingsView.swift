@@ -169,7 +169,9 @@ enum AppBuild {
 struct FilterListsView: View {
     @EnvironmentObject private var lists: ListUpdater
     @EnvironmentObject private var tunnel: TunnelController
-    @State private var settings = ListSettings.load()
+    /// Read when the screen comes into sight, not when it is made: where there is a
+    /// sidebar the screen is made at launch, and again whenever the tabs are.
+    @State private var settings = ListSettings()
     @State private var adding = false
     @State private var saveError: String?
 
@@ -355,7 +357,8 @@ struct AddListView: View {
 struct MyRulesView: View {
     @EnvironmentObject private var lists: ListUpdater
     @EnvironmentObject private var tunnel: TunnelController
-    @State private var text = ListSettings.load().myRules
+    /// Read when the screen first comes into sight (see `onAppear`).
+    @State private var text = ""
     @State private var saved = true
     @State private var saveError: String?
     /// True while `text` is being replaced by what is on disk, which is not an edit.

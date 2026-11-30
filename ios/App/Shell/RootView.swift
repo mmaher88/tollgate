@@ -2,18 +2,12 @@ import NetworkExtension
 import SwiftUI
 
 /// The frame of the app: three tabs, which become a bar at the top or a sidebar where there
-/// is room, with the places inside Settings listed in the sidebar as well. It also keeps
-/// the app's picture of the world current while it is in front, whichever tab is showing:
-/// the tunnel's counters, the trust in the certificate, the age of the lists. What has to
-/// happen at launch happens when Home comes into sight (see `HomeView`), which it does at
-/// launch.
+/// is room, with the places inside Settings listed in the sidebar as well.
+///
+/// It reads nothing that changes while the app runs but the selected tab and the width
+/// class: every tab's screen is made anew whenever this view's body runs, so the counters,
+/// which change every two seconds, are `KeepsCurrent`'s to watch and not this view's.
 struct RootView: View {
-    @EnvironmentObject private var tunnel: TunnelController
-    @EnvironmentObject private var lists: ListUpdater
-    @EnvironmentObject private var certificate: CertificateManager
-    @Environment(FilteringModel.self) private var filtering
-    @Environment(BlockPulse.self) private var pulse
-    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var router = AppRouter()
 
@@ -78,36 +72,53 @@ struct RootView: View {
         .onChange(of: sizeClass) { _, sizeClass in
             if sizeClass == .compact, router.tab.sidebarOnly { router.tab = .settings }
         }
-        .task(id: tunnel.status) {
-            if tunnel.status == .connected {
-                updateListsIfMissing()
-            } else {
-                pulse.reset()
+        .modifier(KeepsCurrent())
+    }
+}
+
+/// Keeps the app's picture of the world current while it is in front, whichever tab is
+/// showing: the tunnel's counters, the trust in the certificate, the age of the lists. What
+/// has to happen at launch happens when Home comes into sight (see `HomeView`), which it
+/// does at launch.
+private struct KeepsCurrent: ViewModifier {
+    @EnvironmentObject private var tunnel: TunnelController
+    @EnvironmentObject private var certificate: CertificateManager
+    @Environment(FilteringModel.self) private var filtering
+    @Environment(BlockPulse.self) private var pulse
+    @Environment(\.scenePhase) private var scenePhase
+
+    func body(content: Content) -> some View {
+        content
+            .task(id: tunnel.status) {
+                if tunnel.status == .connected {
+                    updateListsIfMissing()
+                } else {
+                    pulse.reset()
+                }
             }
-        }
-        // The counters are read every two seconds while the tunnel runs and the app is in
-        // front. Read every time: a tunnel restarted while the app was suspended may report
-        // the same status before and after.
-        .task(id: Watch(connected: tunnel.status == .connected, active: scenePhase == .active)) {
-            guard scenePhase == .active else { return }
-            while tunnel.status == .connected, !Task.isCancelled {
-                // Only an answer is a reading: counters left over from before a gap would
-                // make everything blocked meanwhile look like one moment's work.
-                if await tunnel.refreshStats() { pulse.record(tunnel.stats) }
-                try? await Task.sleep(nanoseconds: 2_000_000_000)
+            // The counters are read every two seconds while the tunnel runs and the app is
+            // in front. Read every time: a tunnel restarted while the app was suspended may
+            // report the same status before and after.
+            .task(id: Watch(connected: tunnel.status == .connected, active: scenePhase == .active)) {
+                guard scenePhase == .active else { return }
+                while tunnel.status == .connected, !Task.isCancelled {
+                    // Only an answer is a reading: counters left over from before a gap
+                    // would make everything blocked meanwhile look like one moment's work.
+                    if await tunnel.refreshStats() { pulse.record(tunnel.stats) }
+                    try? await Task.sleep(nanoseconds: 2_000_000_000)
+                }
             }
-        }
-        .onChange(of: scenePhase) { _, phase in
-            guard phase == .active else { return }
-            Task {
-                await tunnel.refreshStats()
-                await certificate.refreshTrust()
-                filtering.enforceTrust()
-                updateListsIfMissing()
-                await tunnel.applyPendingListUpdate()
+            .onChange(of: scenePhase) { _, phase in
+                guard phase == .active else { return }
+                Task {
+                    await tunnel.refreshStats()
+                    await certificate.refreshTrust()
+                    filtering.enforceTrust()
+                    updateListsIfMissing()
+                    await tunnel.applyPendingListUpdate()
+                }
             }
-        }
-        .onChange(of: certificate.trusted) { _, _ in filtering.enforceTrust() }
+            .onChange(of: certificate.trusted) { _, _ in filtering.enforceTrust() }
     }
 
     /// What decides whether the counters are being read.
