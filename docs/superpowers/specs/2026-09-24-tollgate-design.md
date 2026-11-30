@@ -1618,11 +1618,15 @@ App section above, it wins.
   sidebar fills the row of the place that is showing with the tint and writes on it in
   white, which the app's pale aqua does not carry in the dark appearance; where there
   is a sidebar the frame has a deeper teal of its own (`Palette.chrome`) and the
-  screens keep theirs. A list
+  screens keep theirs. All of this is asked of an iPad in a wide window, not of a wide
+  window alone: a large iPhone on its side is as wide as a small iPad, has no sidebar,
+  and keeps its tab bar at the bottom. A list
   or a form keeps its rows in a column of 720 points in the middle of a wide window,
   under a small title; the list itself stays as wide as the window. Activity in a
   window of 900 points or more has two panes: the chart and the most blocked hosts stay
-  in sight on the left while the blocks scroll on the right. Home arranges itself by the
+  in sight on the left while the blocks scroll on the right. The blocks are one list in
+  either arrangement, so the list keeps its place when a sidebar is shown or the iPad
+  is turned. Home arranges itself by the
   width it gets: under 700
   points one column; from 700 the shield beside its words; from 1,000 the shield in a
   column of its own that stays put while the tiles scroll. The tiles stand four to a row
