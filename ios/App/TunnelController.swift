@@ -7,7 +7,13 @@ import os
 @MainActor
 final class TunnelController: ObservableObject {
     @Published private(set) var status: NEVPNStatus = .invalid
+    /// The tunnel's counters since counting began. They go on when protection is turned
+    /// off and on, when the app is updated and when iOS restarts the tunnel: the core
+    /// keeps them in a file. Nil while the tunnel is not running.
     @Published private(set) var stats: TunnelStats?
+    /// The same counters for the running tunnel process alone, since it started: what
+    /// Diagnostics and a problem report show.
+    @Published private(set) var sessionStats: TunnelStats?
     @Published private(set) var lastReply: String?
     @Published private(set) var lastError: String?
     /// True while `start()` or `stop()` runs; the Turn on/off button is disabled meanwhile.
@@ -406,8 +412,38 @@ final class TunnelController: ObservableObject {
     @discardableResult
     func refreshStats() async -> Bool {
         guard status == .connected, let data = await send(.stats) else { return false }
-        stats = try? JSONDecoder().decode(TunnelStats.self, from: data)
+        let decoder = JSONDecoder()
+        if let reply = try? decoder.decode(TunnelStatsReply.self, from: data) {
+            stats = reply.total
+            sessionStats = reply.session
+        } else {
+            // The tunnel of an earlier build, still running right after an update of the
+            // app, answers with the counters of its own process and nothing else.
+            stats = try? decoder.decode(TunnelStats.self, from: data)
+            sessionStats = stats
+        }
         return stats != nil
+    }
+
+    /// Sets the counters to zero and begins counting now. False when that cannot be done
+    /// at this moment: the tunnel is starting or stopping, and an engine that may be alive
+    /// would write its counts over a file removed here.
+    @discardableResult
+    func resetCounters() async -> Bool {
+        switch status {
+        case .connected, .reasserting:
+            guard await send(.resetStats) != nil else { return false }
+            await refreshStats()
+            return true
+        case .disconnected, .invalid:
+            // No engine can be running. Without its file the next one counts from zero.
+            guard let directory = AppGroup.coreDirectory else { return false }
+            let file = directory.appendingPathComponent(TunnelStatsReply.fileName)
+            guard FileManager.default.fileExists(atPath: file.path) else { return true }
+            return (try? FileManager.default.removeItem(at: file)) != nil
+        default:
+            return false
+        }
     }
 
     func sendForDisplay(_ command: TunnelCommand) async {
@@ -544,7 +580,10 @@ final class TunnelController: ObservableObject {
             Task { @MainActor in
                 guard let self, let manager = self.manager else { return }
                 self.status = manager.connection.status
-                if self.status != .connected { self.stats = nil }
+                if self.status != .connected {
+                    self.stats = nil
+                    self.sessionStats = nil
+                }
                 self.track(self.status, on: manager)
             }
         }
@@ -625,7 +664,10 @@ extension TunnelController {
         demo.onStatus = { [weak self] status in
             guard let self else { return }
             self.status = status
-            if status != .connected { self.stats = nil }
+            if status != .connected {
+                self.stats = nil
+                self.sessionStats = nil
+            }
         }
         demo.onError = { [weak self] message in self?.lastError = message }
         status = demo.status

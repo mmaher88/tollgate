@@ -17,7 +17,7 @@ enum AppGroup {
     }
 
     /// Directory the Rust core reads and writes: config.json, ca.pem, ca.key, engine.dat,
-    /// domains.bin and learned-pins.json. Created on first use.
+    /// domains.bin, learned-pins.json and counters.json. Created on first use.
     static var coreDirectory: URL? {
         guard let base = containerURL else { return nil }
         let directory = base.appendingPathComponent("core", isDirectory: true)

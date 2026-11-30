@@ -5,8 +5,8 @@ import Observation
 /// difference between one reading of the tunnel's counters and the next. It feeds the
 /// meters that show blocking as it happens, and the rings the shield sends out.
 ///
-/// Only what the app watched is here. The totals since the tunnel started are the tunnel's
-/// own counters.
+/// Only what the app watched is here. The totals are the tunnel's own counters, which
+/// the core keeps from one start of the tunnel to the next.
 @MainActor
 @Observable
 final class BlockPulse {

@@ -41,6 +41,9 @@ fn engine_methods_have_the_expected_swift_names() {
             "func recentEvents(limit: UInt32) -> [BlockEvent]",
         ),
         ("func clearEvents(", "func clearEvents()"),
+        ("func sessionStats(", "func sessionStats() -> Stats"),
+        ("func countingSince(", "func countingSince() -> UInt64"),
+        ("func resetStats(", "func resetStats()"),
         ("func learnedPins(", "func learnedPins() -> [LearnedPin]"),
         (
             "func forgetPins(",

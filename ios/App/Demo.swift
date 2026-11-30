@@ -105,7 +105,7 @@ final class DemoTunnel {
         guard status != .connected else { return }
         set(.connecting)
         try? await Task.sleep(nanoseconds: 1_600_000_000)
-        seed(running: 0)
+        begin()
         set(.connected)
     }
 
@@ -123,7 +123,7 @@ final class DemoTunnel {
         set(.disconnected)
         set(.connecting)
         try? await Task.sleep(nanoseconds: 1_100_000_000)
-        seed(running: 0)
+        begin()
         set(.connected)
     }
 
@@ -143,7 +143,15 @@ final class DemoTunnel {
             return Data("pong \(coreVersion())".utf8)
         case .stats:
             advance()
-            return try? JSONEncoder().encode(stats)
+            // The stand-in has counted everything itself: its own figures are the totals.
+            return try? JSONEncoder().encode(TunnelStatsReply(total: stats, session: stats))
+        case .resetStats:
+            let fresh = TunnelStats(
+                cpuMillis: stats.cpuMillis, httpsFilteringActive: stats.httpsFilteringActive,
+                availableMemoryBytes: stats.availableMemoryBytes,
+                tunnelStartedAt: stats.tunnelStartedAt, countingSince: Date())
+            stats = fresh
+            return Data("ok".utf8)
         case .reloadLists, .clearEvents:
             if command == .clearEvents { events = [] }
             return Data("ok".utf8)
@@ -163,15 +171,26 @@ final class DemoTunnel {
 
     // MARK: - Traffic
 
-    /// The counters of a tunnel that has been running for `running` seconds, and the blocks
-    /// of its last quarter of an hour.
+    /// A tunnel process begins: its uptime and its log start anew, and the counters go on
+    /// from where they were, as the core's do from its file.
+    private func begin() {
+        stats.httpsFilteringActive = CoreConfig.load().mitmEnabled
+        stats.availableMemoryBytes = 33_600_000
+        stats.tunnelStartedAt = Date()
+        stats.cpuMillis = 0
+        if stats.countingSince == nil { stats.countingSince = Date() }
+        events = []
+    }
+
+    /// The counters of a tunnel that has been running for `running` seconds and has been
+    /// counting for three days, and the blocks of its last quarter of an hour.
     private func seed(running: TimeInterval) {
         stats = TunnelStats()
         stats.httpsFilteringActive = CoreConfig.load().mitmEnabled
         stats.availableMemoryBytes = 33_600_000
         stats.tunnelStartedAt = Date(timeIntervalSinceNow: -running)
+        stats.countingSince = Date(timeIntervalSinceNow: -3 * 86_400)
         events = []
-        guard running > 0 else { return }
         stats.dnsQueries = 48_213
         stats.dnsBlocked = 9_874
         stats.dnsCacheHits = 20_112

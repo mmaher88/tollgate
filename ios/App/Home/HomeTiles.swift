@@ -1,10 +1,11 @@
 import SwiftUI
 
 // The tiles of the Home screen. Each shows one of the tunnel's counters, in the tunnel's
-// own numbers: a total counts from when the tunnel started, and only the meter of the
-// Blocked tile shows what the app itself watched go by.
+// own numbers: a total counts from when counting began, which the core keeps from one
+// start of the tunnel to the next, and only the meter of the Blocked tile shows what the
+// app itself watched go by.
 
-/// Everything blocked since the tunnel started, with a meter of the last two minutes.
+/// Everything blocked since counting began, with a meter of the last two minutes.
 struct BlockedTile: View {
     var stats: TunnelStats
     var pulse: BlockPulse
@@ -20,8 +21,8 @@ struct BlockedTile: View {
                         .font(.system(size: numberSize, weight: .bold, design: .rounded))
                         .lineLimit(1)
                         .minimumScaleFactor(0.5)
-                    if let started = stats.tunnelStartedAt {
-                        Text("since \(started, format: Self.sinceFormat(started))")
+                    if let since = stats.countingSince ?? stats.tunnelStartedAt {
+                        Text("since \(since, format: Self.sinceFormat(since))")
                             .font(.subheadline)
                             .foregroundStyle(Color.onAuroraSecondary)
                             .lineLimit(1)
@@ -45,11 +46,15 @@ struct BlockedTile: View {
         return "\(pulse.recentTotal.formatted()) in the last two minutes"
     }
 
-    /// The time alone for a tunnel started today, with the day for an older one.
+    /// The time for a count begun today, the day for an older one, and the year with it
+    /// once that is not this year.
     private static func sinceFormat(_ date: Date) -> Date.FormatStyle {
-        Calendar.current.isDateInToday(date)
-            ? .dateTime.hour().minute()
-            : .dateTime.weekday(.abbreviated).hour().minute()
+        let calendar = Calendar.current
+        if calendar.isDateInToday(date) { return .dateTime.hour().minute() }
+        if calendar.isDate(date, equalTo: Date(), toGranularity: .year) {
+            return .dateTime.month(.abbreviated).day()
+        }
+        return .dateTime.month(.abbreviated).day().year()
     }
 }
 

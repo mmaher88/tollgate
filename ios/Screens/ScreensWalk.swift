@@ -103,6 +103,16 @@ final class ScreensWalk: XCTestCase {
         walk.scroll()
         walk.shot("setup-2")
 
+        // The counters set back to zero: asked first, and Home counts anew from now.
+        walk.launch("protected")
+        if walk.open("Diagnostics", below: 2), walk.open("Reset counters", below: 3) {
+            walk.shot("reset-ask")
+            if walk.open("Reset") {
+                walk.back()
+                walk.shot("reset-home")
+            }
+        }
+
         if pad {
             // Upright, the sidebar lies over the screen and leaves once a place is chosen.
             // The bar at the top then names the section the place is in, and the place

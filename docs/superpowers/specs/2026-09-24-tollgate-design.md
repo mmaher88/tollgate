@@ -1593,12 +1593,13 @@ App section above, it wins.
   tunnel's memory and processor time, which leads to Diagnostics. The counters are
   hidden while the tunnel is off. Home always shows light text on the aurora, in the
   light appearance too, where the aurora is the icon's daytime field.
-- **The numbers are the tunnel's.** A total counts from when the tunnel process
-  started, and says so ("since 9:41"). The only figure the app makes itself is the meter:
-  the difference between one reading of the counters and the next, two seconds apart,
-  kept for two minutes while the app is open (`BlockPulse`). It starts empty at every
-  launch, and a reading after a gap, or from another tunnel process, is not counted.
-  Nothing is stored and no history is invented.
+- **The numbers are the tunnel's.** A total counts from when counting began, and says
+  so ("since Nov 27"; at first it counted from when the tunnel process started, see
+  "Counters that outlast the tunnel" below). The only figure the app makes itself is the
+  meter: the difference between one reading of the counters and the next, two seconds
+  apart, kept for two minutes while the app is open (`BlockPulse`). It starts empty at
+  every launch, and a reading after a gap, or from another tunnel process, is not
+  counted. The app stores nothing of its own and no history is invented.
 - **Activity** has a chart of when the listed blocks happened, domains under requests,
   and under it the four hosts blocked most often, each with a bar; a tap on one searches
   the list for it. A block opens as a sheet with all of it and the actions the dialog had
@@ -1705,3 +1706,44 @@ App section above, it wins.
   owner's phone. The iOS 26 paths behind the availability checks are not run by CI,
   whose simulators are iOS 27. The demo's numbers are invented and say nothing about
   the tunnel.
+
+## Counters that outlast the tunnel (2026-11-30)
+
+The counters lived in the memory of the tunnel process, and that process ends often:
+protection is turned off, the app is updated, iOS takes the extension's memory back. Each
+time Home began again at zero, and the owner asked for totals that stay.
+
+- **The core keeps them.** `counters.json` in the core's directory holds every counter
+  and the time counting began (`core/crates/tollgate-ffi/src/counters.rs`). An engine
+  reads it when it is created and sets its counters to what it holds, before anything
+  counts; it writes it when it stops, and every 60 seconds while it runs if a counter
+  changed, on the blocking pool as the learned pins are written. A tunnel that iOS ends
+  without a stop loses what it counted since the last write, so a minute at most. The
+  file holds numbers and one time, and nothing about what was blocked. A file that is
+  not a counters file is logged and replaced. A file that is there and cannot be opened
+  is left as it is, and that engine counts in memory only: before the first unlock after
+  a restart of the phone the file's data is locked, and replacing it then would end the
+  totals it holds. (The tunnel does not create an engine before that unlock, so this is
+  a second guard.) A counter the file does not name is zero and a name the core does not
+  know is skipped, so a core with other counters keeps what both know.
+- **In the core and not in Swift**, because there it is tested (`cargo test`): the
+  tunnel does not run in the simulator, and nothing in CI would have seen it work.
+- **Two sets of figures.** The tunnel answers `stats` with the totals and with what its
+  own process counted (`TunnelStatsReply`). Home, the accessory and the meter use the
+  totals. Diagnostics and a problem report keep the figures of the running process, next
+  to "Tunnel started": a count of DNS failures or connection resets says something only
+  against how long that tunnel has run. The report also has a row with the totals. An app
+  that finds the tunnel of an earlier build still running right after an update reads
+  its old answer and takes it for both.
+- **Reset.** Diagnostics shows when counting began and has "Reset counters", which asks
+  first. With the tunnel running the engine sets its counters to zero and writes the
+  file at once; with the tunnel off the app removes the file. While the tunnel is
+  starting or stopping the button is off: an engine that may be alive would write its
+  counts over a file removed in that moment.
+- **Not kept: the blocks in Activity.** The list of what was blocked names the hosts and
+  addresses the phone contacted. It stays in the tunnel's memory and begins empty with
+  every tunnel; putting it on disk is a decision about the owner's own traces, and was
+  not asked for.
+- **What is still unseen.** The counters across a real restart of the tunnel on a
+  phone: the tests cover the engine, and the simulator's stand-in tunnel acts the
+  restart out.

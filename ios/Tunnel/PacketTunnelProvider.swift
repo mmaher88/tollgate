@@ -84,6 +84,13 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         case .clearEvents:
             engine?.clearEvents()
             completionHandler?(Data("ok".utf8))
+        case .resetStats:
+            // No engine yet (waiting for the first unlock): no answer, so the app does not
+            // take counters it cannot reach for reset.
+            guard let engine else { completionHandler?(nil); return }
+            engine.resetStats()
+            log.info("counters reset")
+            completionHandler?(Data("ok".utf8))
         case .pins:
             // No engine yet (waiting for the first unlock): no answer, so the app does not
             // mistake an empty list for the real one.
@@ -289,12 +296,21 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         return settings
     }
 
-    private func currentStats() -> TunnelStats {
+    /// The counters since counting began, which the core keeps from one tunnel process to
+    /// the next, and the counters of this process alone.
+    private func currentStats() -> TunnelStatsReply {
         guard let engine else {
-            return TunnelStats(availableMemoryBytes: os_proc_available_memory(), tunnelStartedAt: startedAt)
+            let none = TunnelStats(availableMemoryBytes: os_proc_available_memory(), tunnelStartedAt: startedAt)
+            return TunnelStatsReply(total: none, session: none)
         }
-        let s = engine.stats()
-        return TunnelStats(
+        let since = Date(timeIntervalSince1970: TimeInterval(engine.countingSince()))
+        return TunnelStatsReply(
+            total: tunnelStats(engine.stats(), of: engine, countingSince: since),
+            session: tunnelStats(engine.sessionStats(), of: engine, countingSince: since))
+    }
+
+    private func tunnelStats(_ s: Stats, of engine: Engine, countingSince: Date) -> TunnelStats {
+        TunnelStats(
             dnsQueries: s.dnsQueries, dnsBlocked: s.dnsBlocked, dnsCacheHits: s.dnsCacheHits,
             dnsForwarded: s.dnsForwarded, dnsFailed: s.dnsFailed, packetsDropped: s.packetsDropped,
             httpRequests: s.httpRequests, httpBlocked: s.httpBlocked,
@@ -304,7 +320,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             bytesIntercepted: s.bytesIntercepted, bytesPassthrough: s.bytesPassthrough,
             connectionResets: s.connectionResets, cpuMillis: processCpuMs(),
             httpsFilteringActive: engine.mitmActive(), availableMemoryBytes: os_proc_available_memory(),
-            tunnelStartedAt: startedAt)
+            tunnelStartedAt: startedAt, countingSince: countingSince)
     }
 
     /// Experiment E3. Allocates and dirties 4 MiB per step until jetsam kills the process.
