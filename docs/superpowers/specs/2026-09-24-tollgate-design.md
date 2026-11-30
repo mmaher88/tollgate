@@ -1614,7 +1614,11 @@ App section above, it wins.
   three sections. The sections are hidden from the bar at the top, which a tab view only
   honours when it is customizable; so it is, and the owner can drag a place from the
   sidebar into the bar and reorder the sections (kept in the app's defaults under
-  `tabs.customization`). The three tabs themselves cannot be moved or removed. A list
+  `tabs.customization`). The three tabs themselves cannot be moved or removed. The
+  sidebar fills the row of the place that is showing with the tint and writes on it in
+  white, which the app's pale aqua does not carry in the dark appearance; where there
+  is a sidebar the frame has a deeper teal of its own (`Palette.chrome`) and the
+  screens keep theirs. A list
   or a form keeps its rows in a column of 720 points in the middle of a wide window,
   under a small title; the list itself stays as wide as the window. Activity in a
   window of 900 points or more has two panes: the chart and the most blocked hosts stay
@@ -1666,9 +1670,13 @@ App section above, it wins.
   changes the way the real one does and the app's commands are answered in the tunnel's
   own formats, so the code that reads the answers is the code that runs on a phone. The
   `screens` workflow builds the core for the simulator and runs a UI test
-  (`ios/Screens`) that walks through every screen on an iPhone and an iPad, light and
-  dark, and keeps a picture of each. Every hook is inside `#if DEBUG`; a build for a
-  device contains none of it.
+  (`ios/Screens`) that walks through every screen, light and dark, and keeps a picture
+  of each: on an iPhone and a 13-inch iPad at every push, and when asked on an 11-inch
+  iPad and the iPhone that folds, which get arrangements of Home the other two do not.
+  Before the walk the app is started once on its own, and a main thread that does not
+  come to rest is reported with a sample of what it is doing; that is how a launch
+  that hangs is told from a walk that finds nothing. Every hook is inside `#if DEBUG`;
+  a build for a device contains none of it.
 - **Limits.** The pictures show still screens: what moves (the aurora, the transitions,
   the rings) was written from the documentation and has been seen by nobody before the
   owner's phone. The iOS 26 paths behind the availability checks are not run by CI,
