@@ -103,17 +103,13 @@ final class ScreensWalk: XCTestCase {
         walk.shot("setup-2")
 
         if pad {
-            // Beside the sidebar the screens have the width of a smaller iPad.
+            // Upright, the sidebar lies over the screen and leaves once a place is chosen.
             walk.launch("protected")
             if walk.sidebar(shown: true) {
-                walk.shot("sidebar-home")
-                walk.tab("Activity")
-                walk.shot("sidebar-activity")
+                walk.shot("sidebar")
                 if walk.open("Filter Lists") {
                     walk.shot("sidebar-filter-lists")
                 }
-                walk.tab("Home")
-                walk.sidebar(shown: false)
             }
 
             // On its side an iPad starts with the sidebar; without it Home is at its widest.

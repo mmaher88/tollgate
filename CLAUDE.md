@@ -20,10 +20,10 @@ open shows up. A new screen needs a step in `ios/Screens/ScreensWalk.swift`.
 
 Home and Activity arrange themselves by the width they get, and an 11-inch iPad and the
 iPhone that folds get arrangements the other two do not. After a change to either screen,
-run the workflow by hand with `devices` set to `ipad11 and duo` once the run of the push
-has finished (a second run on a branch cancels the first), and look at `screens-ipad11`
-and `screens-duo` as well. No more than two devices are walked at a time: the runners
-share a machine, and four simulators starting at once made the app too slow to walk.
+also run the workflow by hand with `devices` set to `ipad11 and duo`, and look at
+`screens-ipad11` and `screens-duo` as well. That run goes beside the one the push started.
+Each walks two devices at a time; the runners share a machine, so with both under way
+everything takes longer, about half an hour.
 
 When the app does not get as far as drawing, the workflow stops before the walk and its
 log has a sample of the app's main thread and what the app wrote to its console (also
