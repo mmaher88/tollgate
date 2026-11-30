@@ -13,8 +13,7 @@ struct RootView: View {
 
     var body: some View {
         @Bindable var router = router
-        let _ = Self.traceChanges()
-        TabView(selection: Probe.without("tabbinding") ? .constant(AppRouter.Tab.home) : $router.tab) {
+        TabView(selection: $router.tab) {
             Tab("Home", systemImage: "shield.lefthalf.filled", value: AppRouter.Tab.home) {
                 HomeView()
             }
@@ -36,7 +35,7 @@ struct RootView: View {
                 }
             }
             .defaultVisibility(.hidden, for: .tabBar)
-            .hidden(sizeClass == .compact || Probe.without("sections"))
+            .hidden(sizeClass == .compact)
 
             TabSection("Exceptions") {
                 Tab("Allowed Sites", systemImage: "checkmark.shield", value: AppRouter.Tab.allowedSites) {
@@ -50,7 +49,7 @@ struct RootView: View {
                 }
             }
             .defaultVisibility(.hidden, for: .tabBar)
-            .hidden(sizeClass == .compact || Probe.without("sections"))
+            .hidden(sizeClass == .compact)
 
             TabSection("Support") {
                 Tab("Diagnostics", systemImage: "waveform.path.ecg", value: AppRouter.Tab.diagnostics) {
@@ -61,11 +60,11 @@ struct RootView: View {
                 }
             }
             .defaultVisibility(.hidden, for: .tabBar)
-            .hidden(sizeClass == .compact || Probe.without("sections"))
+            .hidden(sizeClass == .compact)
         }
-        .unless("adaptable") { $0.tabViewStyle(.sidebarAdaptable) }
-        .unless("minimize") { $0.tabBarMinimizeBehavior(.onScrollDown) }
-        .unless("accessory") { $0.protectionAccessory(shown: router.tab != .home) }
+        .tabViewStyle(.sidebarAdaptable)
+        .tabBarMinimizeBehavior(.onScrollDown)
+        .protectionAccessory(shown: router.tab != .home)
         .tint(Palette.accent)
         .environment(router)
         // A place that only the sidebar lists has no tab to stand on once the window is
@@ -73,7 +72,7 @@ struct RootView: View {
         .onChange(of: sizeClass) { _, sizeClass in
             if sizeClass == .compact, router.tab.sidebarOnly { router.tab = .settings }
         }
-        .unless("keeps") { $0.modifier(KeepsCurrent()) }
+        .modifier(KeepsCurrent())
     }
 }
 

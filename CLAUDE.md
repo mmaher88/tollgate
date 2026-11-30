@@ -18,6 +18,14 @@ interface, download the artifacts and look at the pictures before saying how the
 renamed button or a screen that did not open shows up. A new screen needs a step in
 `ios/Screens/ScreensWalk.swift`.
 
+When the app does not get as far as drawing, the workflow stops before the walk and its
+log has a sample of the app's main thread and what the app wrote to its console (also
+`sample.txt` and `launch.log` in the artifact). A layout that feeds on its own result
+shows as `flushTransactions` over and over in the sample. Put `let _ = Self._printChanges()`
+at the top of the body of the view you suspect and push that for one run: the console
+then names the state that keeps changing. That is how Home's width was found to grow by
+a fiftieth of a point with every pass on an iPad.
+
 ## Problem reports from the app
 
 The owner reports bugs from the app (Home, Diagnostics, Report a problem). A report is an
