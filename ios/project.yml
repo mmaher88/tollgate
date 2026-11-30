@@ -25,6 +25,9 @@ targets:
   Tollgate:
     type: application
     platform: iOS
+    # The interface is built on Liquid Glass, which came with iOS 26. The tunnel below has
+    # no interface and keeps the project's deployment target.
+    deploymentTarget: "26.0"
     sources:
       - path: App
       - path: Shared
@@ -42,6 +45,16 @@ targets:
         UILaunchScreen: {}
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        # An iPad app that can share the screen has to support every orientation.
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
         UIBackgroundModes:
           - fetch
         BGTaskSchedulerPermittedIdentifiers:
@@ -58,7 +71,7 @@ targets:
           - ${TOLLGATE_APP_GROUP}
     settings:
       base:
-        TARGETED_DEVICE_FAMILY: "1"
+        TARGETED_DEVICE_FAMILY: "1,2"
         PRODUCT_BUNDLE_IDENTIFIER: ${TOLLGATE_BUNDLE_ID}
         # App/AppIcon.icon (Icon Composer), drawn by tooling/scripts/draw-icon.py. Xcode also
         # generates flat icons for iOS 17 to 25 from it.
@@ -94,7 +107,7 @@ targets:
           - ${TOLLGATE_APP_GROUP}
     settings:
       base:
-        TARGETED_DEVICE_FAMILY: "1"
+        TARGETED_DEVICE_FAMILY: "1,2"
         PRODUCT_BUNDLE_IDENTIFIER: ${TOLLGATE_TUNNEL_BUNDLE_ID}
         PROVISIONING_PROFILE_SPECIFIER: ${TOLLGATE_TUNNEL_PROFILE}
     dependencies:
@@ -105,6 +118,7 @@ targets:
   TollgateScreens:
     type: bundle.ui-testing
     platform: iOS
+    deploymentTarget: "26.0"
     sources:
       - path: Screens
     settings:

@@ -1,0 +1,164 @@
+import NetworkExtension
+import SwiftUI
+
+/// The frame of the app: three tabs, which become a bar at the top or a sidebar where there
+/// is room, with the places inside Settings listed in the sidebar as well. It also keeps
+/// the app's picture of the world current while it is in front: the tunnel's counters, the
+/// trust in the certificate, the age of the lists.
+struct RootView: View {
+    @EnvironmentObject private var tunnel: TunnelController
+    @EnvironmentObject private var lists: ListUpdater
+    @EnvironmentObject private var certificate: CertificateManager
+    @Environment(FilteringModel.self) private var filtering
+    @Environment(BlockPulse.self) private var pulse
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    @State private var router = AppRouter()
+
+    var body: some View {
+        @Bindable var router = router
+        TabView(selection: $router.tab) {
+            Tab("Home", systemImage: "shield.lefthalf.filled", value: AppRouter.Tab.home) {
+                HomeView()
+            }
+            Tab("Activity", systemImage: "list.bullet.rectangle", value: AppRouter.Tab.activity) {
+                BlockLogView()
+            }
+            Tab("Settings", systemImage: "gearshape", value: AppRouter.Tab.settings) {
+                SettingsView()
+            }
+
+            TabSection("Blocking") {
+                Tab("Filter Lists", systemImage: "checklist", value: AppRouter.Tab.filterLists) {
+                    NavigationStack { FilterListsView() }
+                }
+                Tab("My Rules", systemImage: "pencil.and.list.clipboard", value: AppRouter.Tab.myRules) {
+                    NavigationStack { MyRulesView() }
+                }
+            }
+            .defaultVisibility(.hidden, for: .tabBar)
+
+            TabSection("Exceptions") {
+                Tab("Allowed Sites", systemImage: "checkmark.shield", value: AppRouter.Tab.allowedSites) {
+                    NavigationStack { HostListEditor.allowedSites }
+                }
+                Tab("Never Filtered", systemImage: "lock.open", value: AppRouter.Tab.neverFiltered) {
+                    NavigationStack { HostListEditor.neverFiltered }
+                }
+                Tab("Learned Pins", systemImage: "pin", value: AppRouter.Tab.learnedPins) {
+                    NavigationStack { PinsView() }
+                }
+            }
+            .defaultVisibility(.hidden, for: .tabBar)
+
+            TabSection("Support") {
+                Tab("Diagnostics", systemImage: "waveform.path.ecg", value: AppRouter.Tab.diagnostics) {
+                    NavigationStack { DiagnosticsView() }
+                }
+                Tab("Report a Problem", systemImage: "exclamationmark.bubble", value: AppRouter.Tab.report) {
+                    NavigationStack { ReportView() }
+                }
+            }
+            .defaultVisibility(.hidden, for: .tabBar)
+        }
+        .tabViewStyle(.sidebarAdaptable)
+        .tabBarMinimizeBehavior(.onScrollDown)
+        .protectionAccessory(shown: router.tab != .home)
+        .tint(Palette.accent)
+        .environment(router)
+        // A place that only the sidebar lists has no tab to stand on once the window is
+        // too narrow for a sidebar; Settings leads to all of them.
+        .onChange(of: sizeClass) { _, sizeClass in
+            if sizeClass == .compact, router.tab.sidebarOnly { router.tab = .settings }
+        }
+        .task {
+            await tunnel.load()
+            await certificate.prepare()
+            filtering.enforceTrust()
+            updateListsIfMissing()
+            await tunnel.applyPendingListUpdate()
+        }
+        .task(id: tunnel.status) {
+            if tunnel.status == .connected {
+                updateListsIfMissing()
+            } else {
+                pulse.reset()
+            }
+        }
+        // The counters are read every two seconds while the tunnel runs and the app is in
+        // front. Read every time: a tunnel restarted while the app was suspended may report
+        // the same status before and after.
+        .task(id: Watch(connected: tunnel.status == .connected, active: scenePhase == .active)) {
+            guard scenePhase == .active else { return }
+            while tunnel.status == .connected, !Task.isCancelled {
+                await tunnel.refreshStats()
+                pulse.record(tunnel.stats)
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+            }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            guard phase == .active else { return }
+            Task {
+                await tunnel.refreshStats()
+                await certificate.refreshTrust()
+                filtering.enforceTrust()
+                updateListsIfMissing()
+                await tunnel.applyPendingListUpdate()
+            }
+        }
+        .onChange(of: certificate.trusted) { _, _ in filtering.enforceTrust() }
+    }
+
+    /// What decides whether the counters are being read.
+    private struct Watch: Equatable {
+        var connected: Bool
+        var active: Bool
+    }
+
+    /// Downloads the lists when they are missing (offline at first launch, a failed first
+    /// attempt) or more than a day old, then hands them to the tunnel. Not awaited: the
+    /// download belongs to AppModel, so switching tabs or a tunnel status change does not
+    /// cancel it.
+    private func updateListsIfMissing() {
+        AppModel.shared.startRefreshIfNeeded()
+    }
+}
+
+private extension View {
+    /// Shows `ProtectionAccessory` above the tab bar while `shown`. Before iOS 26.1 an
+    /// accessory cannot be taken away again, so there it stays on every tab.
+    @ViewBuilder
+    func protectionAccessory(shown: Bool) -> some View {
+        if #available(iOS 26.1, *) {
+            tabViewBottomAccessory(isEnabled: shown) { ProtectionAccessory() }
+        } else {
+            tabViewBottomAccessory { ProtectionAccessory() }
+        }
+    }
+}
+
+/// The app's own menu, in the menu bar of an iPad and under its keyboard shortcuts.
+struct ProtectionCommands: Commands {
+    @ObservedObject var tunnel: TunnelController
+    @ObservedObject var lists: ListUpdater
+
+    var body: some Commands {
+        CommandMenu("Protection") {
+            Button(tunnel.isOn ? "Turn Off" : "Turn On") {
+                Task {
+                    if tunnel.isOn { await tunnel.stop() } else { await tunnel.start() }
+                }
+            }
+            .keyboardShortcut("p", modifiers: [.command, .shift])
+            .disabled(tunnel.busy)
+
+            Button("Update Filter Lists") {
+                Task {
+                    if await lists.update() { await tunnel.listsUpdated() }
+                }
+            }
+            .keyboardShortcut("u", modifiers: .command)
+            .disabled(lists.isBusy)
+        }
+    }
+}

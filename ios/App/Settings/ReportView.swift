@@ -52,7 +52,7 @@ struct ReportView: View {
                     Task { await send() }
                 } label: {
                     HStack {
-                        Text("Send report")
+                        Label("Send report", systemImage: "paperplane.fill")
                         if working {
                             Spacer()
                             ProgressView()
@@ -60,7 +60,7 @@ struct ReportView: View {
                     }
                 }
                 .disabled(!hasToken || !described || working)
-                Button("Copy report") {
+                Button("Copy report", systemImage: "doc.on.doc") {
                     Task { await copy() }
                 }
                 .disabled(!described || working)
@@ -97,6 +97,7 @@ struct ReportView: View {
                 Text("A fine-grained token that may only write issues: repository access to \(repository) alone, and the Issues permission set to Read and write. It is kept in this iPhone's keychain.")
             }
         }
+        .onCanvas()
         .navigationTitle("Report a problem")
         .navigationBarTitleDisplayMode(.inline)
     }

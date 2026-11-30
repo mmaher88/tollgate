@@ -16,31 +16,93 @@ final class ScreensWalk: XCTestCase {
         let directory = URL(fileURLWithPath: environment["SCREENS_DIR"] ?? NSTemporaryDirectory() + "tollgate-screens",
                             isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let walk = Walk(directory: directory, pad: UIDevice.current.userInterfaceIdiom == .pad)
+        let pad = UIDevice.current.userInterfaceIdiom == .pad
+        let walk = Walk(directory: directory)
         defer { walk.finish() }
 
+        // Everything set up, protection on.
         walk.launch("protected")
         walk.shot("home")
         walk.scroll()
         walk.shot("home-2")
         walk.scroll()
         walk.shot("home-3")
+        if walk.open("Diagnostics") {
+            walk.shot("diagnostics")
+            walk.scroll()
+            walk.shot("diagnostics-2")
+            if walk.open("Report a problem") {
+                walk.shot("report")
+                walk.back()
+            }
+            walk.back()
+        }
 
         walk.tab("Activity")
         walk.shot("activity")
+        walk.scroll()
+        walk.shot("activity-2")
+        walk.tapAt(x: 0.5, y: 0.5)
+        walk.shot("activity-detail")
+        walk.open("Done")
 
         walk.tab("Settings")
         walk.shot("settings")
         if walk.open("Filter lists") {
             walk.shot("filter-lists")
+            walk.scroll()
+            walk.shot("filter-lists-2")
+            if walk.open("Add a list") {
+                walk.shot("add-list")
+                walk.open("Cancel")
+            }
+            walk.back()
+        }
+        if walk.open("My rules") {
+            walk.shot("my-rules")
+            walk.back()
+        }
+        if walk.open("Allowed sites") {
+            walk.shot("allowed-sites")
+            walk.back()
+        }
+        if walk.open("Learned certificate pins") {
+            walk.shot("learned-pins")
             walk.back()
         }
 
+        // Protection off, then turned on.
         walk.launch("off")
-        walk.shot("home-off")
+        walk.shot("off")
+        if walk.open("Turn On") {
+            walk.shot("starting", after: 0.3)
+            walk.shot("started", after: 3)
+        }
 
+        // A fresh install.
         walk.launch("setup")
-        walk.shot("home-setup")
+        walk.shot("setup")
+        walk.scroll()
+        walk.shot("setup-2")
+
+        if pad {
+            XCUIDevice.shared.orientation = .landscapeLeft
+            walk.launch("protected")
+            walk.shot("landscape-home")
+            walk.tab("Activity")
+            walk.shot("landscape-activity")
+            walk.tab("Settings")
+            walk.shot("landscape-settings")
+            if walk.openAny(["Show Sidebar", "Toggle Sidebar", "Sidebar"]) {
+                walk.shot("landscape-sidebar")
+                if walk.open("Filter Lists") {
+                    walk.shot("landscape-sidebar-lists")
+                }
+            }
+            walk.launch("off")
+            walk.shot("landscape-off")
+            XCUIDevice.shared.orientation = .portrait
+        }
     }
 }
 
@@ -48,14 +110,12 @@ final class ScreensWalk: XCTestCase {
 @MainActor
 private final class Walk {
     private let directory: URL
-    private let pad: Bool
     private var app = XCUIApplication()
     private var count = 0
     private var notes: [String] = []
 
-    init(directory: URL, pad: Bool) {
+    init(directory: URL) {
         self.directory = directory
-        self.pad = pad
     }
 
     /// Starts the app anew in `scenario`, with nothing moving on its own.
@@ -68,8 +128,8 @@ private final class Walk {
         pause(1.5)
     }
 
-    func shot(_ name: String) {
-        pause(0.7)
+    func shot(_ name: String, after delay: TimeInterval = 0.7) {
+        pause(delay)
         count += 1
         let file = directory.appendingPathComponent(String(format: "%02d-%@.png", count, name))
         do {
@@ -81,32 +141,60 @@ private final class Walk {
 
     /// Selects a tab by its title, in the tab bar or, where there is none, the sidebar.
     func tab(_ title: String) {
-        for candidate in [app.tabBars.buttons[title], app.buttons[title], app.staticTexts[title]] {
-            if candidate.waitForExistence(timeout: 3), candidate.isHittable {
-                candidate.tap()
-                pause(0.8)
-                return
-            }
+        if !tapFirst(of: [app.tabBars.buttons[title], app.buttons[title], app.staticTexts[title]], within: 4) {
+            note("no tab \(title)")
         }
-        note("no tab \(title)")
     }
 
     /// Taps the first button, link or cell with this label. True when it was there.
     @discardableResult
     func open(_ label: String) -> Bool {
-        for candidate in [app.buttons[label], app.staticTexts[label], app.cells.containing(.staticText, identifier: label).element] {
-            let element = candidate.firstMatch
-            if element.waitForExistence(timeout: 3) {
-                if !element.isHittable { app.swipeUp() }
+        if tap(label) { return true }
+        note("nothing to open named \(label)")
+        return false
+    }
+
+    /// Taps the first of `labels` that is there.
+    func openAny(_ labels: [String]) -> Bool {
+        for label in labels where tap(label, timeout: 1.5) { return true }
+        note("nothing to open named any of \(labels.joined(separator: ", "))")
+        return false
+    }
+
+    private func tap(_ label: String, timeout: TimeInterval = 4) -> Bool {
+        tapFirst(of: [app.buttons[label], app.staticTexts[label], app.switches[label],
+                      app.cells.containing(.staticText, identifier: label).element],
+                 within: timeout)
+    }
+
+    /// Taps the first of `candidates` that is on the screen and can be tapped, looking for
+    /// `timeout` seconds; scrolls once when one is there but out of sight.
+    private func tapFirst(of candidates: [XCUIElement], within timeout: TimeInterval) -> Bool {
+        let deadline = Date(timeIntervalSinceNow: timeout)
+        var scrolled = false
+        repeat {
+            for candidate in candidates {
+                let element = candidate.firstMatch
+                guard element.exists else { continue }
                 if element.isHittable {
                     element.tap()
                     pause(0.8)
                     return true
                 }
+                if !scrolled {
+                    scrolled = true
+                    app.swipeUp()
+                }
             }
-        }
-        note("nothing to open named \(label)")
+            pause(0.25)
+        } while Date() < deadline
         return false
+    }
+
+    /// Taps a point of the screen, given as fractions of its width and height.
+    func tapAt(x: CGFloat, y: CGFloat) {
+        app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y)).tap()
+        pause(0.8)
     }
 
     func back() {

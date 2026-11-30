@@ -1,0 +1,325 @@
+import Charts
+import SwiftUI
+
+// The tiles of the Home screen. Each shows one of the tunnel's counters, in the tunnel's
+// own numbers: a total counts from when the tunnel started, and only the meter of the
+// Blocked tile shows what the app itself watched go by.
+
+/// Everything blocked since the tunnel started, with a meter of the last two minutes.
+struct BlockedTile: View {
+    var stats: TunnelStats
+    var pulse: BlockPulse
+
+    @ScaledMetric(relativeTo: .largeTitle) private var numberSize = 46
+
+    var body: some View {
+        Tile {
+            VStack(alignment: .leading, spacing: 8) {
+                TileHeader(title: "Blocked", systemImage: "hand.raised.fill")
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    CountText(value: stats.dnsBlocked + stats.httpBlocked)
+                        .font(.system(size: numberSize, weight: .bold, design: .rounded))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.5)
+                    if let started = stats.tunnelStartedAt {
+                        Text("since \(started, format: Self.sinceFormat(started))")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
+                PulseMeter(samples: pulse.samples)
+                    .frame(height: 46)
+                    .padding(.top, 2)
+                Text(recentText)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .contentTransition(.numericText())
+                    .animation(.snappy, value: pulse.recentTotal)
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private var recentText: String {
+        if pulse.samples.isEmpty { return "Watching for what is blocked next" }
+        return "\(pulse.recentTotal.formatted()) in the last two minutes"
+    }
+
+    /// The time alone for a tunnel started today, with the day for an older one.
+    private static func sinceFormat(_ date: Date) -> Date.FormatStyle {
+        Calendar.current.isDateInToday(date)
+            ? .dateTime.hour().minute()
+            : .dateTime.weekday(.abbreviated).hour().minute()
+    }
+}
+
+/// What was blocked in each of the last moments, as a row of bars: the newest at the right,
+/// a dot where nothing was blocked.
+struct PulseMeter: View {
+    var samples: [BlockPulse.Sample]
+    /// How many moments the meter has room for.
+    var slots = BlockPulse.capacity
+
+    var body: some View {
+        GeometryReader { geometry in
+            let shown = Array(samples.suffix(slots))
+            let peak = max(4, shown.map(\.total).max() ?? 0)
+            HStack(alignment: .bottom, spacing: 2) {
+                // Room for the moments not seen yet, so the bars always start at the right.
+                ForEach(0..<max(0, slots - shown.count), id: \.self) { _ in
+                    Color.clear.frame(maxWidth: .infinity, maxHeight: 1)
+                }
+                ForEach(shown) { sample in
+                    Capsule()
+                        .fill(sample.total > 0 ? AnyShapeStyle(Self.lit) : AnyShapeStyle(.white.opacity(0.22)))
+                        .frame(height: max(3, geometry.size.height * CGFloat(sample.total) / CGFloat(peak)))
+                        .frame(maxWidth: .infinity)
+                }
+            }
+            .frame(width: geometry.size.width, height: geometry.size.height, alignment: .bottom)
+        }
+        .animation(.snappy(duration: 0.45), value: samples)
+        .accessibilityHidden(true)
+    }
+
+    private static let lit = LinearGradient(colors: [Palette.mintPale, Palette.aqua], startPoint: .top, endPoint: .bottom)
+}
+
+/// One counter, and its share of what it is a part of.
+struct CounterTile: View {
+    var title: LocalizedStringKey
+    var systemImage: String
+    var value: UInt64
+    /// What `value` is a part of, such as all DNS queries; nil when there is no such whole.
+    var whole: UInt64?
+    /// The noun of the whole: "lookups", "requests".
+    var wholeName: String = ""
+    var color: Color
+    /// Shown in place of the share.
+    var note: String?
+
+    @ScaledMetric(relativeTo: .title) private var numberSize = 30
+
+    var body: some View {
+        Tile {
+            VStack(alignment: .leading, spacing: 8) {
+                TileHeader(title: title, systemImage: systemImage)
+                CountText(value: value)
+                    .font(.system(size: numberSize, weight: .semibold, design: .rounded))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.5)
+                Spacer(minLength: 0)
+                if let whole, whole > 0 {
+                    ShareBar(share: Double(value) / Double(whole), color: color)
+                }
+                Text(caption)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2, reservesSpace: true)
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private var caption: String {
+        if let note { return note }
+        guard let whole, whole > 0 else { return " " }
+        let share = (Double(value) / Double(whole)).formatted(.percent.precision(.fractionLength(0)))
+        return "\(share) of \(whole.formatted()) \(wholeName)"
+    }
+}
+
+/// Connections the tunnel filters against those it passes through untouched, as a ring.
+struct ConnectionsTile: View {
+    var stats: TunnelStats
+
+    var body: some View {
+        Tile {
+            VStack(alignment: .leading, spacing: 8) {
+                TileHeader(title: "Connections", systemImage: "arrow.left.arrow.right")
+                HStack(spacing: 12) {
+                    ring
+                        .frame(width: 62, height: 62)
+                    VStack(alignment: .leading, spacing: 4) {
+                        legend("Filtered", stats.connectionsIntercepted, Palette.mint)
+                        legend("Passed", stats.connectionsPassthrough, .white.opacity(0.4))
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private var filteredShare: Double? {
+        let total = stats.connectionsIntercepted + stats.connectionsPassthrough
+        return total > 0 ? Double(stats.connectionsIntercepted) / Double(total) : nil
+    }
+
+    private var ring: some View {
+        Chart {
+            if filteredShare == nil {
+                SectorMark(angle: .value("None", 1), innerRadius: .ratio(0.7))
+                    .foregroundStyle(.white.opacity(0.16))
+            } else {
+                SectorMark(angle: .value("Filtered", Double(stats.connectionsIntercepted)),
+                           innerRadius: .ratio(0.7), angularInset: 1.5)
+                    .cornerRadius(3)
+                    .foregroundStyle(Palette.mint)
+                SectorMark(angle: .value("Passed through", Double(stats.connectionsPassthrough)),
+                           innerRadius: .ratio(0.7), angularInset: 1.5)
+                    .cornerRadius(3)
+                    .foregroundStyle(.white.opacity(0.3))
+            }
+        }
+        .chartLegend(.hidden)
+        .overlay {
+            if let filteredShare {
+                Text(filteredShare, format: .percent.precision(.fractionLength(0)))
+                    .font(.system(.footnote, design: .rounded, weight: .semibold))
+                    .monospacedDigit()
+                    .contentTransition(.numericText(value: filteredShare))
+            }
+        }
+        .animation(.settle, value: filteredShare)
+    }
+
+    private func legend(_ name: LocalizedStringKey, _ count: UInt64, _ color: Color) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 5) {
+                Circle().fill(color).frame(width: 7, height: 7)
+                Text(name).font(.caption).foregroundStyle(.secondary)
+            }
+            CountText(value: count)
+                .font(.system(.subheadline, design: .rounded, weight: .semibold))
+        }
+    }
+}
+
+/// The bytes the tunnel carried: on connections it filters, which it decrypts and encrypts
+/// again, and on those it only copies.
+struct DataTile: View {
+    var stats: TunnelStats
+
+    var body: some View {
+        Tile {
+            VStack(alignment: .leading, spacing: 10) {
+                TileHeader(title: "Data carried", systemImage: "arrow.up.arrow.down")
+                HStack(alignment: .firstTextBaseline) {
+                    amount("Filtered", stats.bytesIntercepted, alignment: .leading)
+                    Spacer(minLength: 8)
+                    amount("Passed through", stats.bytesPassthrough, alignment: .trailing)
+                }
+                split
+                Spacer(minLength: 0)
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private func amount(_ name: LocalizedStringKey, _ bytes: UInt64, alignment: HorizontalAlignment) -> some View {
+        VStack(alignment: alignment, spacing: 0) {
+            Text(TunnelStats.dataText(bytes))
+                .font(.system(.title3, design: .rounded, weight: .semibold))
+                .monospacedDigit()
+                .contentTransition(.numericText())
+                .animation(.snappy, value: bytes)
+            Text(name).font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    private var split: some View {
+        GeometryReader { geometry in
+            let total = stats.bytesIntercepted + stats.bytesPassthrough
+            let share = total > 0 ? CGFloat(Double(stats.bytesIntercepted) / Double(total)) : 0.5
+            let gap: CGFloat = 3
+            let filtered = max(6, (geometry.size.width - gap) * share)
+            HStack(spacing: gap) {
+                Capsule().fill(Palette.mint.gradient).frame(width: filtered)
+                Capsule().fill(.white.opacity(total > 0 ? 0.3 : 0.14))
+            }
+        }
+        .frame(height: 8)
+        .animation(.settle, value: stats.bytesIntercepted)
+        .accessibilityHidden(true)
+    }
+}
+
+/// How the tunnel process itself is doing; the way into Diagnostics.
+struct TunnelTile: View {
+    var stats: TunnelStats?
+
+    /// iOS stops a packet tunnel that uses more memory than this.
+    private static let memoryLimit = 50.0 * 1024 * 1024
+
+    var body: some View {
+        Tile {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    TileHeader(title: "Tunnel", systemImage: "waveform.path.ecg")
+                    Spacer()
+                    Image(systemName: "chevron.forward")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                }
+                if let stats {
+                    HStack(alignment: .firstTextBaseline) {
+                        measure("Memory free", ByteCountFormatter.string(fromByteCount: Int64(stats.availableMemoryBytes), countStyle: .memory),
+                                alignment: .leading)
+                        Spacer(minLength: 8)
+                        measure("Processor time", stats.cpuTimeText, alignment: .trailing)
+                    }
+                    ShareBar(share: Double(stats.availableMemoryBytes) / Self.memoryLimit, color: Palette.sky)
+                } else {
+                    Text("Build, counters, and reporting a problem")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityLabel("Diagnostics")
+    }
+
+    private func measure(_ name: LocalizedStringKey, _ value: String, alignment: HorizontalAlignment) -> some View {
+        VStack(alignment: alignment, spacing: 0) {
+            Text(value)
+                .font(.system(.title3, design: .rounded, weight: .semibold))
+                .monospacedDigit()
+            Text(name).font(.caption).foregroundStyle(.secondary)
+        }
+    }
+}
+
+/// Something the owner should know or do, in a tile with a tint.
+struct NoticeTile<Actions: View>: View {
+    var systemImage: String
+    var color: Color
+    var title: String
+    var message: String
+    @ViewBuilder var actions: Actions
+
+    var body: some View {
+        Tile(tint: color.opacity(0.22)) {
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: systemImage)
+                    .font(.title2)
+                    .foregroundStyle(color)
+                    .symbolRenderingMode(.hierarchical)
+                VStack(alignment: .leading, spacing: 6) {
+                    if !title.isEmpty {
+                        Text(title).font(.headline)
+                    }
+                    Text(message)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                    actions
+                        .padding(.top, 2)
+                }
+            }
+        }
+    }
+}

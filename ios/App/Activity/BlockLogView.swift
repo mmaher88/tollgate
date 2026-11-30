@@ -1,0 +1,420 @@
+import Charts
+import SwiftUI
+import UIKit
+
+/// Recent blocks from the tunnel, refreshed while the screen is visible: a chart of when
+/// they happened, and each of them, newest first. A block can be opened to see all of it
+/// and to allow its site.
+struct BlockLogView: View {
+    @EnvironmentObject private var tunnel: TunnelController
+    @State private var events: [TunnelEvent] = []
+    @State private var filter: Filter = .all
+    @State private var search = ""
+    @State private var selected: Row?
+    @State private var notice: Notice?
+
+    enum Filter: String, CaseIterable, Identifiable {
+        case all = "All"
+        case domains = "Domains"
+        case requests = "Requests"
+        var id: String { rawValue }
+    }
+
+    /// What the last action did, shown above the list until it is dismissed.
+    private struct Notice: Equatable {
+        var text: String
+        var failed = false
+    }
+
+    private var shown: [TunnelEvent] {
+        events.filter { event in
+            switch filter {
+            case .all: true
+            case .domains: event.kind == .dns
+            case .requests: event.kind == .request
+            }
+        }
+        .filter { event in
+            search.isEmpty
+                || event.host.localizedCaseInsensitiveContains(search)
+                || (event.url?.localizedCaseInsensitiveContains(search) ?? false)
+                || (event.sourceHost?.localizedCaseInsensitiveContains(search) ?? false)
+        }
+    }
+
+    /// Identical events (A and AAAA blocks of one name in the same second, repeated requests)
+    /// collapse into one row, which also keeps the list's ids unique.
+    struct Row: Identifiable, Equatable {
+        let event: TunnelEvent
+        var count: Int
+        var id: String { event.id }
+    }
+
+    private func rows(of events: [TunnelEvent]) -> [Row] {
+        var index: [String: Int] = [:]
+        var out: [Row] = []
+        for event in events {
+            if let i = index[event.id] {
+                out[i].count += 1
+            } else {
+                index[event.id] = out.count
+                out.append(Row(event: event, count: 1))
+            }
+        }
+        return out
+    }
+
+    var body: some View {
+        NavigationStack {
+            let visible = shown
+            let listed = rows(of: visible)
+            List {
+                Section {
+                    Picker("Show", selection: $filter) {
+                        ForEach(Filter.allCases) { Text($0.rawValue).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets())
+                }
+                .listSectionSpacing(.compact)
+
+                if let notice {
+                    Section {
+                        noticeRow(notice)
+                    }
+                }
+
+                if tunnel.status != .connected {
+                    ContentUnavailableView("Protection is off", systemImage: "shield.slash",
+                                           description: Text("Blocks appear here while Tollgate is on."))
+                        .listRowBackground(Color.clear)
+                } else if listed.isEmpty {
+                    if search.isEmpty {
+                        ContentUnavailableView("Nothing blocked yet", systemImage: "checkmark.shield",
+                                               description: Text("Browse a site with ads and come back."))
+                            .listRowBackground(Color.clear)
+                    } else {
+                        ContentUnavailableView.search(text: search)
+                            .listRowBackground(Color.clear)
+                    }
+                } else {
+                    Section {
+                        ActivityChart(events: visible)
+                            .listRowInsets(EdgeInsets(top: 14, leading: 16, bottom: 14, trailing: 16))
+                    }
+                    Section {
+                        ForEach(listed) { row in
+                            Button {
+                                selected = row
+                            } label: {
+                                EventRow(event: row.event, count: row.count)
+                            }
+                            .buttonStyle(.plain)
+                            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                                if Self.allowable(row.event.host) {
+                                    Button("Allow", systemImage: "checkmark.shield") { allow(row.event.host) }
+                                        .tint(.green)
+                                }
+                            }
+                            .swipeActions(edge: .leading) {
+                                Button("Copy", systemImage: "doc.on.doc") { copy(row.event) }
+                                    .tint(Palette.sky)
+                            }
+                            .contextMenu { actions(for: row.event) }
+                        }
+                    } header: {
+                        Text("Newest first")
+                    }
+                }
+            }
+            .onCanvas()
+            .animation(.snappy, value: listed)
+            .animation(.settle, value: notice)
+            .navigationTitle("Activity")
+            .searchable(text: $search, prompt: "Domain or address")
+            .sensoryFeedback(.selection, trigger: filter)
+            .toolbar {
+                Button("Clear", systemImage: "trash") {
+                    Task {
+                        await tunnel.clearEvents()
+                        events = []
+                    }
+                }
+                .disabled(tunnel.status != .connected || events.isEmpty)
+            }
+            .task(id: tunnel.status) {
+                while tunnel.status == .connected, !Task.isCancelled {
+                    if let latest = await tunnel.events(), latest != events { events = latest }
+                    try? await Task.sleep(nanoseconds: 2_000_000_000)
+                }
+            }
+            .sheet(item: $selected) { row in
+                BlockDetail(event: row.event, count: row.count) { actions(for: row.event) }
+            }
+        }
+    }
+
+    private func noticeRow(_ notice: Notice) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Image(systemName: notice.failed ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                .foregroundStyle(notice.failed ? .orange : .green)
+            Text(notice.text)
+                .font(.subheadline)
+            Spacer(minLength: 8)
+            Button("Dismiss", systemImage: "xmark") { self.notice = nil }
+                .labelStyle(.iconOnly)
+                .buttonStyle(.borderless)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    /// What can be done with a block: allow its host, allow the page it was on, copy it.
+    @ViewBuilder
+    private func actions(for event: TunnelEvent) -> some View {
+        if Self.allowable(event.host) {
+            Button("Never block \(event.host)", systemImage: "checkmark.shield") { allow(event.host) }
+        }
+        if let page = event.sourceHost, page != event.host, Self.allowable(page) {
+            Button("Allow everything on \(page)", systemImage: "globe") { allow(page) }
+        }
+        Button("Copy \(event.url == nil ? "domain" : "address")", systemImage: "doc.on.doc") { copy(event) }
+    }
+
+    private func copy(_ event: TunnelEvent) {
+        UIPasteboard.general.string = event.url ?? event.host
+        selected = nil
+    }
+
+    /// Whether `*.host` is a pattern the core accepts; an invalid allowlist entry would stop
+    /// the tunnel from starting.
+    private static func allowable(_ host: String) -> Bool {
+        !host.isEmpty && (try? validateHostPattern(pattern: "*." + host.lowercased())) != nil
+    }
+
+    /// Adds `*.host` (the host and its subdomains) to the allowlist and restarts the tunnel.
+    private func allow(_ host: String) {
+        selected = nil
+        let pattern = "*." + host.lowercased()
+        guard Self.allowable(host) else {
+            notice = Notice(text: "\(host) cannot be added to Allowed sites.", failed: true)
+            return
+        }
+        var config = CoreConfig.load()
+        guard !config.allowlist.contains(pattern) else { return }
+        config.allowlist.append(pattern)
+        do {
+            try config.save()
+            notice = Notice(text: "\(host) is allowed. Protection restarts to apply it.")
+            Task { await tunnel.restartIfRunning() }
+        } catch {
+            notice = Notice(text: "Could not save: \(error.localizedDescription)", failed: true)
+        }
+    }
+}
+
+// MARK: - Rows
+
+private struct EventRow: View {
+    let event: TunnelEvent
+    let count: Int
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            IconBadge(systemImage: event.kind == .dns ? "network.slash" : "xmark.octagon.fill",
+                      color: event.kind == .dns ? Palette.domains : Palette.requests)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(event.host)
+                    .font(.body.weight(.medium))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                if let url = event.url {
+                    Text(url)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                }
+                HStack(spacing: 6) {
+                    Text(event.date, style: .time)
+                    if let page = event.sourceHost, page != event.host {
+                        Text("on \(page)")
+                    }
+                    if count > 1 {
+                        Text("\(count) times")
+                    }
+                }
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+            }
+            Spacer(minLength: 0)
+        }
+        .contentShape(Rectangle())
+    }
+}
+
+// MARK: - Chart
+
+/// When the blocks in the list happened: bars over time, domains under requests.
+private struct ActivityChart: View {
+    var events: [TunnelEvent]
+
+    private struct Bin: Identifiable {
+        var start: Date
+        var end: Date
+        var domains: Int
+        var requests: Int
+        var id: Date { start }
+    }
+
+    /// The bins the events fall into: about thirty of them from the oldest event to now, of
+    /// a round length.
+    private var bins: [Bin] {
+        guard let oldest = events.map(\.unixSecs).min() else { return [] }
+        let now = max(UInt64(Date().timeIntervalSince1970), events.map(\.unixSecs).max() ?? 0)
+        let span = max(now - oldest, 1)
+        let lengths: [UInt64] = [10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 21_600, 86_400]
+        let length = lengths.first { span / $0 <= 30 } ?? 86_400
+        let first = oldest / length
+        let count = Int(now / length - first) + 1
+        var bins = (0..<count).map { index in
+            let start = (first + UInt64(index)) * length
+            return Bin(start: Date(timeIntervalSince1970: TimeInterval(start)),
+                       end: Date(timeIntervalSince1970: TimeInterval(start + length)),
+                       domains: 0, requests: 0)
+        }
+        for event in events {
+            let index = Int(event.unixSecs / length - first)
+            guard bins.indices.contains(index) else { continue }
+            if event.kind == .dns { bins[index].domains += 1 } else { bins[index].requests += 1 }
+        }
+        return bins
+    }
+
+    var body: some View {
+        let bars = bins
+        let domains = events.filter { $0.kind == .dns }.count
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .firstTextBaseline) {
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(events.count, format: .number)
+                        .font(.system(.largeTitle, design: .rounded, weight: .bold))
+                        .monospacedDigit()
+                        .contentTransition(.numericText(value: Double(events.count)))
+                    Text(sinceText)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 8)
+                VStack(alignment: .trailing, spacing: 3) {
+                    legend("Domains", domains, Palette.domains)
+                    legend("Requests", events.count - domains, Palette.requests)
+                }
+            }
+            Chart(bars) { bin in
+                if bin.domains > 0 {
+                    BarMark(xStart: .value("From", bin.start), xEnd: .value("To", bin.end),
+                            yStart: .value("Blocked", 0), yEnd: .value("Blocked", bin.domains))
+                        .foregroundStyle(Palette.domains.gradient)
+                        .cornerRadius(2)
+                }
+                if bin.requests > 0 {
+                    BarMark(xStart: .value("From", bin.start), xEnd: .value("To", bin.end),
+                            yStart: .value("Blocked", bin.domains), yEnd: .value("Blocked", bin.domains + bin.requests))
+                        .foregroundStyle(Palette.requests.gradient)
+                        .cornerRadius(2)
+                }
+            }
+            .chartXAxis {
+                AxisMarks(values: .automatic(desiredCount: 4)) { _ in
+                    AxisGridLine()
+                    AxisValueLabel(format: .dateTime.hour().minute())
+                }
+            }
+            .chartYAxis {
+                AxisMarks(position: .trailing, values: .automatic(desiredCount: 3))
+            }
+            .frame(height: 132)
+            .animation(.snappy, value: events.count)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(events.count) blocks \(sinceText)")
+    }
+
+    private var sinceText: String {
+        guard let oldest = events.map(\.date).min() else { return "" }
+        return "blocked since \(oldest.formatted(date: .omitted, time: .shortened))"
+    }
+
+    private func legend(_ name: LocalizedStringKey, _ count: Int, _ color: Color) -> some View {
+        HStack(spacing: 5) {
+            Circle().fill(color).frame(width: 8, height: 8)
+            Text(name)
+            Text(count, format: .number).monospacedDigit().foregroundStyle(.primary)
+        }
+        .font(.caption)
+        .foregroundStyle(.secondary)
+    }
+}
+
+// MARK: - Detail
+
+/// Everything about one block, with what can be done about it.
+private struct BlockDetail<Actions: View>: View {
+    let event: TunnelEvent
+    let count: Int
+    @ViewBuilder var actions: Actions
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    HStack(spacing: 14) {
+                        IconBadge(systemImage: event.kind == .dns ? "network.slash" : "xmark.octagon.fill",
+                                  color: event.kind == .dns ? Palette.domains : Palette.requests, size: 44)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(event.host)
+                                .font(.headline)
+                                .textSelection(.enabled)
+                            Text(event.kind == .dns ? "Its name was not looked up" : "The request was not sent")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
+                if let url = event.url {
+                    Section("Address") {
+                        Text(url)
+                            .font(.callout.monospaced())
+                            .textSelection(.enabled)
+                    }
+                }
+                Section {
+                    LabeledContent("Blocked", value: event.date.formatted(date: .abbreviated, time: .standard))
+                    if let page = event.sourceHost, page != event.host {
+                        LabeledContent("On", value: page)
+                    }
+                    if count > 1 {
+                        LabeledContent("Seen", value: "\(count) times that second")
+                    }
+                }
+                Section {
+                    actions
+                } footer: {
+                    Text("Allowing adds the site and its subdomains to Allowed sites, and protection restarts to apply it.")
+                }
+            }
+            .scrollContentBackground(.hidden)
+            .navigationTitle(event.kind == .dns ? "Blocked domain" : "Blocked request")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done", systemImage: "checkmark") { dismiss() }
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+    }
+}
