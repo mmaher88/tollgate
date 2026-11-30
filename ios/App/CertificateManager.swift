@@ -22,6 +22,13 @@ final class CertificateManager: ObservableObject {
 
     /// Creates the CA on first use (idempotent) and checks trust.
     func prepare() async {
+        #if DEBUG
+        if let scenario = Demo.scenario {
+            trusted = scenario != .setup
+            evaluated = true
+            return
+        }
+        #endif
         guard let directory = AppGroup.coreDirectory else {
             lastError = "App Group container unavailable"
             return
@@ -38,6 +45,13 @@ final class CertificateManager: ObservableObject {
     /// Checks trust again. Before `prepare()` has loaded the CA there is nothing to check,
     /// and `trusted` and `evaluated` are left alone.
     func refreshTrust() async {
+        #if DEBUG
+        if Demo.isOn {
+            // "Check trust again" in the setup scenario: the owner has trusted it meanwhile.
+            if Demo.trustOnNextCheck { trusted = true }
+            return
+        }
+        #endif
         guard info != nil, let directory = AppGroup.coreDirectory else { return }
         trusted = await Task.detached(priority: .userInitiated) {
             RootTrust.isTrustedForTLS(coreDirectory: directory)
@@ -48,6 +62,12 @@ final class CertificateManager: ObservableObject {
     /// Serves the profile from a short-lived local web server and opens it in Safari, the
     /// only place iOS accepts a configuration profile download from.
     func installProfile() {
+        #if DEBUG
+        if Demo.isOn {
+            Demo.trustOnNextCheck = true
+            return
+        }
+        #endif
         guard let directory = AppGroup.coreDirectory else { return }
         finishServing() // a repeated tap replaces the previous server and background task
         do {

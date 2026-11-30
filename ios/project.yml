@@ -99,3 +99,32 @@ targets:
         PROVISIONING_PROFILE_SPECIFIER: ${TOLLGATE_TUNNEL_PROFILE}
     dependencies:
       - sdk: NetworkExtension.framework
+  # Walks through the screens of a demo run in the simulator and keeps a picture of each
+  # (see Screens/ScreensWalk.swift); run by the `screens` workflow. It has a scheme of its
+  # own, so a build of the app for a device does not see it.
+  TollgateScreens:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: Screens
+    settings:
+      base:
+        TARGETED_DEVICE_FAMILY: "1,2"
+        PRODUCT_BUNDLE_IDENTIFIER: ${TOLLGATE_BUNDLE_ID}.screens
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: Tollgate
+        SWIFT_STRICT_CONCURRENCY: minimal
+        # The walk does not use the Rust core.
+        OTHER_LDFLAGS: ""
+    dependencies:
+      - target: Tollgate
+schemes:
+  TollgateScreens:
+    build:
+      targets:
+        Tollgate: all
+        TollgateScreens: [test]
+    test:
+      config: Debug
+      targets:
+        - TollgateScreens

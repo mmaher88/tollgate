@@ -10,6 +10,12 @@ final class AppModel {
     let lists = ListUpdater()
     let certificate = CertificateManager()
 
+    #if DEBUG
+    private init() {
+        if let scenario = Demo.scenario { tunnel.runDemo(DemoTunnel(scenario)) }
+    }
+    #endif
+
     /// The refresh in flight, shared by every caller.
     private var refreshTask: Task<Bool, Never>?
 
@@ -22,6 +28,9 @@ final class AppModel {
     /// about to run out of time.
     @discardableResult
     func startRefreshIfNeeded(deadline: Date? = nil) -> Task<Bool, Never>? {
+        #if DEBUG
+        if Demo.isOn { return nil } // a demo run updates only when asked to
+        #endif
         if let refreshTask { return refreshTask }
         guard lists.needsWork, !lists.isBusy else { return nil }
         let task = Task { @MainActor in
@@ -69,6 +78,9 @@ struct TollgateApp: App {
     @Environment(\.scenePhase) private var scenePhase
 
     init() {
+        #if DEBUG
+        Demo.prepare()
+        #endif
         setLogger(logger: OSLogCoreLogger(subsystem: "dev.tollgate.core"), maxLevel: .info)
         // Says in the log file, which a problem report sends, where a run of the app begins.
         let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?"

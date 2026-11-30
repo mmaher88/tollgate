@@ -38,6 +38,10 @@ final class TunnelController: ObservableObject {
     private var statusObserver: NSObjectProtocol?
     private var configurationObserver: NSObjectProtocol?
     private let log = AppLog(subsystem: "dev.tollgate.app", category: "tunnel")
+    #if DEBUG
+    /// The stand-in for the tunnel in a demo run (see `Demo`); nil in every other run.
+    private var demo: DemoTunnel?
+    #endif
 
     /// Set while a restart has Connect On Demand turned off. If the app is suspended or
     /// killed before the restart turns it back on, the next load does, so the tunnel does
@@ -85,6 +89,9 @@ final class TunnelController: ObservableObject {
     }
 
     private func loadNow(createIfMissing: Bool) async {
+        #if DEBUG
+        if demo != nil { return }
+        #endif
         do {
             let managers = try await NETunnelProviderManager.loadAllFromPreferences().filter {
                 ($0.protocolConfiguration as? NETunnelProviderProtocol)?.providerBundleIdentifier
@@ -161,6 +168,9 @@ final class TunnelController: ObservableObject {
         defer { busy = false }
         stopRequested = false
         lastError = nil
+        #if DEBUG
+        if let demo { return await demo.start() }
+        #endif
         await load(createIfMissing: true)
         guard let manager else { return }
         do {
@@ -186,6 +196,9 @@ final class TunnelController: ObservableObject {
         // An explicit Turn off wins over an interrupted restart, so the load below does not
         // turn Connect On Demand back on first.
         UserDefaults.standard.removeObject(forKey: Self.onDemandPausedKey)
+        #if DEBUG
+        if let demo { return await demo.stop() }
+        #endif
         await load()
         guard let manager else { return }
         stopRequested = true
@@ -218,6 +231,9 @@ final class TunnelController: ObservableObject {
         while busy { try? await Task.sleep(nanoseconds: 100_000_000) }
         busy = true
         defer { busy = false }
+        #if DEBUG
+        if let demo { return await demo.restart() }
+        #endif
         await load()
         guard let manager else {
             if clearingLearnedPins { Self.removeLearnedPins() }
@@ -404,6 +420,9 @@ final class TunnelController: ObservableObject {
     /// filtering on, the app's own requests go through the tunnel's proxy like Safari's, so
     /// this checks end to end that the root is trusted for websites.
     nonisolated static func httpsBrokenByUntrustedCertificate() async -> Bool {
+        #if DEBUG
+        if Demo.isOn { return false }
+        #endif
         var request = URLRequest(url: URL(string: "https://example.com/")!, timeoutInterval: 15)
         request.httpMethod = "HEAD"
         let session = URLSession(configuration: .ephemeral)
@@ -494,6 +513,9 @@ final class TunnelController: ObservableObject {
     }
 
     private func send(_ command: TunnelCommand, payload: Data? = nil) async -> Data? {
+        #if DEBUG
+        if let demo { return demo.reply(to: command, payload: payload) }
+        #endif
         guard let session = manager?.connection as? NETunnelProviderSession else { return nil }
         let message = TunnelMessage.encode(command, payload: payload)
         return await withCheckedContinuation { continuation in
@@ -588,3 +610,22 @@ final class TunnelController: ObservableObject {
         lastError = "\(context): \(error.localizedDescription)"
     }
 }
+
+#if DEBUG
+extension TunnelController {
+    /// Puts `demo` in the tunnel's place. From then on nothing here talks to
+    /// NetworkExtension: `start`, `stop` and restarts are acted out, and the commands the
+    /// app sends are answered by `demo` in the tunnel's own formats, so everything that
+    /// reads the answers runs as it does on a phone.
+    func runDemo(_ demo: DemoTunnel) {
+        self.demo = demo
+        demo.onStatus = { [weak self] status in
+            guard let self else { return }
+            self.status = status
+            if status != .connected { self.stats = nil }
+        }
+        demo.onError = { [weak self] message in self?.lastError = message }
+        status = demo.status
+    }
+}
+#endif
