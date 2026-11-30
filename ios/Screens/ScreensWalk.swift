@@ -277,8 +277,12 @@ private final class Walk {
 
     func back() {
         // By its name first: on an iPad the first button of the bar may be the sidebar's.
+        // And not only in the bar: the iPhone that folds keeps the button in the strip at
+        // the side of its screen.
         for button in [app.navigationBars.buttons["BackButton"].firstMatch,
+                       app.buttons["BackButton"].firstMatch,
                        app.navigationBars.buttons["Back"].firstMatch,
+                       app.buttons["Back"].firstMatch,
                        app.navigationBars.buttons.firstMatch] {
             if button.waitForExistence(timeout: 1.5), button.isHittable {
                 button.tap()
@@ -286,7 +290,9 @@ private final class Walk {
                 return
             }
         }
-        note("no back button")
+        // Under a name the walk does not know: say what the buttons here are called.
+        let found = app.buttons.allElementsBoundByIndex.prefix(20).map { "\($0.label) [\($0.identifier)]" }
+        note("no back button among: \(found.joined(separator: ", "))")
     }
 
     /// Moves what is on the screen up by half its height: a finger put down low and

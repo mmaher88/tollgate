@@ -29,11 +29,13 @@ on:
 permissions:
   contents: read
 
-# A newer run for the same devices replaces an older one. A run for the other two devices
-# goes beside it.
+# One run at a time on a branch. A push replaces the run under way, since its pictures
+# are of an older commit; a run started by hand waits for its turn. Two runs side by side
+# were tried: with four simulators on runners that share a machine, one simulator shut
+# down in the middle of its walk and another never finished starting.
 concurrency:
-  group: screens-${{ github.ref }}-${{ inputs.devices || 'iphone and ipad' }}
-  cancel-in-progress: true
+  group: screens-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
 
 jobs:
   walk:

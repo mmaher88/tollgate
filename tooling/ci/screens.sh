@@ -162,21 +162,30 @@ rm -f "$OUT/launch.png"
 [ "$STATE" = waiting ] && sudo rm -f "$OUT/sample.txt"
 
 walk() { # walk <light|dark>
-    local appearance="$1" folder="$DEVICE-$1"
+    local appearance="$1" folder="$DEVICE-$1" attempt
     xcrun simctl ui "$UDID" appearance "$appearance"
-    mkdir -p "$OUT/raw/$folder"
-    # TEST_RUNNER_ variables reach the test without the prefix.
-    TEST_RUNNER_SCREENS_DIR="$OUT/raw/$folder" xcodebuild test-without-building \
-        -xctestrun "$XCTESTRUN" -destination "id=$UDID" \
-        -resultBundlePath "$OUT/raw/$folder.xcresult" > "$OUT/test-$folder.log" 2>&1 || true
-    grep -E "Test Case|\*\* TEST" "$OUT/test-$folder.log" || true
     mkdir -p "$OUT/$folder"
     shopt -s nullglob
-    # Where the walk puts its pictures when the variable above did not reach it.
-    local found=("$OUT/raw/$folder"/*.png)
-    if [ "${#found[@]}" -eq 0 ] && [ -d "$HOME/tollgate-screens/$folder" ]; then
-        cp "$HOME/tollgate-screens/$folder"/* "$OUT/raw/$folder/"
-    fi
+    # Twice at most: now and then the simulator does not start the app for the test at
+    # all, and a walk that could not take its first step has left nothing.
+    for attempt in 1 2; do
+        rm -rf "$OUT/raw/$folder" "$OUT/raw/$folder.xcresult"
+        mkdir -p "$OUT/raw/$folder"
+        # TEST_RUNNER_ variables reach the test without the prefix.
+        TEST_RUNNER_SCREENS_DIR="$OUT/raw/$folder" xcodebuild test-without-building \
+            -xctestrun "$XCTESTRUN" -destination "id=$UDID" \
+            -resultBundlePath "$OUT/raw/$folder.xcresult" > "$OUT/test-$folder.log" 2>&1 || true
+        grep -E "Test Case|\*\* TEST" "$OUT/test-$folder.log" || true
+        # Where the walk puts its pictures when the variable above did not reach it.
+        local found=("$OUT/raw/$folder"/*.png)
+        if [ "${#found[@]}" -eq 0 ] && [ -d "$HOME/tollgate-screens/$folder" ]; then
+            cp "$HOME/tollgate-screens/$folder"/* "$OUT/raw/$folder/"
+            found=("$OUT/raw/$folder"/*.png)
+        fi
+        [ "${#found[@]}" -gt 0 ] && break
+        echo "the walk left no pictures (attempt $attempt)"
+        grep -E "error:" "$OUT/test-$folder.log" | head -n 5 || true
+    done
     for png in "$OUT/raw/$folder"/*.png; do
         sips -s format jpeg -s formatOptions 82 -Z 1600 "$png" \
             --out "$OUT/$folder/$(basename "${png%.png}").jpg" > /dev/null
@@ -184,8 +193,12 @@ walk() { # walk <light|dark>
     [ -f "$OUT/raw/$folder/notes.txt" ] && cp "$OUT/raw/$folder/notes.txt" "$OUT/$folder/notes.txt"
     echo "== $folder: $(ls "$OUT/$folder" | wc -l | tr -d ' ') files at $(date -u +%T)"
     cat "$OUT/$folder/notes.txt" 2>/dev/null || echo "(no notes: the walk did not finish)"
+    # An appearance without pictures fails the run, once everything has been collected.
+    local taken=("$OUT/$folder"/*.jpg)
+    [ "${#taken[@]}" -gt 0 ] || MISSING="$MISSING $folder"
 }
 
+MISSING=""
 walk dark
 walk light
 xcrun simctl shutdown "$UDID" || true
@@ -196,4 +209,4 @@ crashes
 rm -rf "$OUT/raw"
 count="$(find "$OUT" -name '*.jpg' | wc -l | tr -d ' ')"
 echo "$count pictures in $OUT"
-[ "$count" -gt 0 ] || { echo "::error::the walk took no pictures"; exit 1; }
+[ -z "$MISSING" ] || { echo "::error::the walk took no pictures of:$MISSING"; exit 1; }

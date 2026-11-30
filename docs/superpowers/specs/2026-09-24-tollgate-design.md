@@ -1635,6 +1635,12 @@ App section above, it wins.
   two columns came out a fraction of a point wider than the screen, which made the
   shield's column wider, and an iPad laid Home out again and again without ever drawing
   it.
+- **The iPhone that folds** needed nothing of its own. Open, it puts the clock, the
+  toolbar's buttons and the tab bar in a strip at the side of its screen, and gives the
+  app the rest, which is narrower than 700 points: Home is the iPhone's column there.
+  `ArrangementView`, which iOS 27.1 has for laying two views out around the fold, was
+  looked at and left alone: the fold cannot be bent in CI, so nothing built on it could
+  have been seen.
 - **Above the tab bar**, on every tab but Home, an accessory shows the state of
   protection and the count, or what the app is busy with (an update of the lists, a
   restart after a change in Settings), and while protection is off the button that turns
