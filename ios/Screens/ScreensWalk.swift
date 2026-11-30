@@ -103,6 +103,20 @@ final class ScreensWalk: XCTestCase {
         walk.shot("setup-2")
 
         if pad {
+            // Beside the sidebar the screens have the width of a smaller iPad.
+            walk.launch("protected")
+            if walk.sidebar(shown: true) {
+                walk.shot("sidebar-home")
+                walk.tab("Activity")
+                walk.shot("sidebar-activity")
+                if walk.open("Filter Lists") {
+                    walk.shot("sidebar-filter-lists")
+                }
+                walk.tab("Home")
+                walk.sidebar(shown: false)
+            }
+
+            // On its side an iPad starts with the sidebar; without it Home is at its widest.
             XCUIDevice.shared.orientation = .landscapeLeft
             walk.launch("protected")
             walk.shot("landscape-home")
@@ -110,11 +124,12 @@ final class ScreensWalk: XCTestCase {
             walk.shot("landscape-activity")
             walk.tab("Settings")
             walk.shot("landscape-settings")
-            if walk.openAny(["Show Sidebar", "Toggle Sidebar", "Sidebar"]) {
-                walk.shot("landscape-sidebar")
-                if walk.open("Filter Lists") {
-                    walk.shot("landscape-sidebar-lists")
-                }
+            walk.tab("Home")
+            if walk.sidebar(shown: false) {
+                walk.shot("landscape-wide-home")
+                walk.tab("Activity")
+                walk.shot("landscape-wide-activity")
+                walk.sidebar(shown: true)
             }
             walk.launch("off")
             walk.shot("landscape-off")
@@ -161,10 +176,13 @@ private final class Walk {
         }
     }
 
-    /// Selects a tab by its title, in the tab bar or, where there is none, the sidebar.
+    /// Selects a tab by its title, in the tab bar or, where there is one, the sidebar.
     func tab(_ title: String) {
         for _ in 0..<2 {
-            if tapFirst(of: [app.tabBars.buttons[title], app.buttons[title]], within: 3, scrolling: false) { return }
+            if tapFirst(of: [app.tabBars.buttons[title], app.buttons[title],
+                             app.cells.containing(.staticText, identifier: title).element,
+                             app.staticTexts[title]],
+                        within: 3, scrolling: false) { return }
             // While the content is scrolled the tab bar is folded down to the tab that is
             // showing. Back at the top it opens again.
             app.swipeDown(velocity: .fast)
@@ -182,10 +200,20 @@ private final class Walk {
         return false
     }
 
-    /// Taps the first of `labels` that is there.
-    func openAny(_ labels: [String]) -> Bool {
-        for label in labels where tap(label, timeout: 1.5) { return true }
-        note("nothing to open named any of \(labels.joined(separator: ", "))")
+    /// Shows or hides the sidebar of an iPad with the tab view's own button, unless it is
+    /// that way already. True when the sidebar is now as asked.
+    @discardableResult
+    func sidebar(shown: Bool) -> Bool {
+        let wanted = shown ? "Show Sidebar" : "Hide Sidebar"
+        let opposite = shown ? "Hide Sidebar" : "Show Sidebar"
+        if tap(wanted, timeout: 2) {
+            pause(1)
+            return true
+        }
+        if app.buttons[opposite].firstMatch.exists { return true }
+        // Under a name the walk does not know: say what the buttons here are called.
+        let names = app.buttons.allElementsBoundByIndex.prefix(40).map { "\($0.label) [\($0.identifier)]" }
+        note("no button named \(wanted) among: \(names.joined(separator: ", "))")
         return false
     }
 
@@ -226,13 +254,17 @@ private final class Walk {
     }
 
     func back() {
-        let button = app.navigationBars.buttons.firstMatch
-        if button.waitForExistence(timeout: 3), button.isHittable {
-            button.tap()
-            pause(0.6)
-        } else {
-            note("no back button")
+        // By its name first: on an iPad the first button of the bar may be the sidebar's.
+        for button in [app.navigationBars.buttons["BackButton"].firstMatch,
+                       app.navigationBars.buttons["Back"].firstMatch,
+                       app.navigationBars.buttons.firstMatch] {
+            if button.waitForExistence(timeout: 1.5), button.isHittable {
+                button.tap()
+                pause(0.6)
+                return
+            }
         }
+        note("no back button")
     }
 
     func scroll() {

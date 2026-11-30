@@ -1599,10 +1599,11 @@ App section above, it wins.
   kept for two minutes while the app is open (`BlockPulse`). It starts empty at every
   launch, and a reading after a gap, or from another tunnel process, is not counted.
   Nothing is stored and no history is invented.
-- **Activity** has a chart of when the listed blocks happened, domains under requests.
-  A block opens as a sheet with all of it and the actions the dialog had (never block
-  the host, allow everything on the page, copy); the same actions are on a long press,
-  and allow and copy on a swipe.
+- **Activity** has a chart of when the listed blocks happened, domains under requests,
+  and under it the four hosts blocked most often, each with a bar; a tap on one searches
+  the list for it. A block opens as a sheet with all of it and the actions the dialog had
+  (never block the host, allow everything on the page, copy); the same actions are on a
+  long press, and allow and copy on a swipe.
 - **Settings** has the rows of the Settings app and a Support section. Diagnostics is a
   screen of its own, reached from Home and from Settings, and "Report a problem" is at
   its bottom and in Settings.
@@ -1611,27 +1612,46 @@ App section above, it wins.
   that turns into a sidebar. The sidebar also lists the places inside Settings (filter
   lists, my rules, allowed sites, never filtered, learned pins, diagnostics, report), each
   as a tab hidden from the tab bar. Home arranges itself by the width it gets: under 700
-  points one column; from 700 the shield beside its words and four tiles to a row; from
-  1,000 the shield in a column of its own that stays put while the tiles scroll.
+  points one column; from 700 the shield beside its words; from 1,000 the shield in a
+  column of its own that stays put while the tiles scroll. The tiles stand four to a row
+  where a row has 760 points, and two to a row otherwise. The width is measured on a
+  clear view behind the arrangement, never on the arrangement: measured on itself, the
+  two columns came out a fraction of a point wider than the screen, which made the
+  shield's column wider, and an iPad laid Home out again and again without ever drawing
+  it.
 - **Above the tab bar**, on every tab but Home, an accessory shows the state of
   protection and the count, or what the app is busy with (an update of the lists, a
   restart after a change in Settings), and while protection is off the button that turns
   it on. It cannot turn protection off: a stray touch near the tab bar should not.
 - **Where the logic went.** Turning HTTPS filtering off when iOS does not trust the
   certificate was code of the Home screen; it is `FilteringModel`, owned by `AppModel`.
-  Loading the tunnel's configuration, checking trust, refreshing the lists and reading
-  the counters were tasks of the Home screen, which stopped when another tab was
-  selected; they are `RootView`'s, and run on every tab. The counters are read every
+  Loading the tunnel's configuration, preparing the certificate and applying list
+  changes left over from Settings are still Home's, and run whenever Home comes into
+  sight, as they did. Reading the counters, and what has to happen when the app comes
+  to the front or the tunnel's status changes, stopped when another tab was selected;
+  they belong to the frame of the app now (`KeepsCurrent`) and run on every tab, since
+  the accessory above the tab bar shows the same numbers. The counters are read every
   two seconds only while the app is in front, not while it finishes work in the
-  background.
+  background. The frame itself (`RootView`) watches none of this: its body makes every
+  tab's screen anew, and with a sidebar that includes screens which read files when
+  they appear, so those read when they come into sight and not when they are made.
 - **System versions.** The app's deployment target is iOS 26, where Liquid Glass came
   from; the tunnel's stays iOS 17, and nothing about how the tunnel is built changes.
-  What iOS 27 added is used behind availability checks (the navigation bar that
-  minimizes on scroll; taking the accessory away on Home needs 26.1). iPadOS 27 does
-  not run on the iPads with an A12 chip, which iPadOS 26 does, so 26 keeps those.
+  Taking the accessory away on Home needs 26.1 and is behind an availability check.
+  iPadOS 27 does not run on the iPads with an A12 chip, which iPadOS 26 does, so 26
+  keeps those. One thing iOS 27 added was tried and taken out: a navigation bar that
+  steps back while a list scrolls lets the rows run into the clock.
+- **Drawn by hand.** The ring of the Connections tile was a Swift Charts sector chart
+  at first, and brought the app down at launch on iOS 27.2 (Charts trapped on a number
+  that was not finite); it is two trimmed circles. The shield's three outlines are not
+  computed in the app either: `tooling/scripts/draw-icon.py`, which draws the icon,
+  writes them into `ShieldOutlines.swift` from the same numbers, the inner ones as even
+  insets of the outer one.
 - **Motion.** Everything that moves on its own (the aurora, the breathing light, the
   glint, the running light) stands still with Reduce Motion, in Low Power Mode and in a
-  demo run that asks for it. Changes of state animate either way.
+  demo run that asks for it. Changes of state animate either way. The aurora is drawn
+  thirty times a second while Home is in sight and not otherwise; the glint is started
+  every seven seconds and costs nothing in between.
 - **Seeing it without a Mac.** Swift is compiled only in CI and the simulator has no
   packet tunnel. `Demo`, in debug builds for the simulator only, puts a `DemoTunnel` in
   the tunnel's place: launched with `-demo protected`, `off` or `setup`, the status

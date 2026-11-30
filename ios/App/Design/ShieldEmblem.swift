@@ -21,6 +21,8 @@ struct ShieldEmblem: View {
     @MotionAllowed private var motionAllowed
     /// Rings the owner sent by touching the shield.
     @State private var touches = 0
+    /// Goes up every few seconds while the shield is lit; each change sends a glint across.
+    @State private var glints = 0
 
     private var height: CGFloat { width * ShieldShape.aspect }
 
@@ -32,10 +34,18 @@ struct ShieldEmblem: View {
             middle
             core
             if state == .working { runningLight }
-            if state == .on, motionAllowed { glint }
+            if glinting { glint }
             glyph
         }
         .frame(width: width, height: height)
+        .task(id: glinting) {
+            // The glint is started from here and runs for a second; between two of them
+            // nothing is drawn anew on its account.
+            while glinting, !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(7))
+                if !Task.isCancelled { glints += 1 }
+            }
+        }
         // Behind the shields and not among them: a stack gives its flexible layers the size
         // of its largest one, and the glow is larger than the shield.
         .background { glow }
@@ -131,22 +141,33 @@ struct ShieldEmblem: View {
         .allowsHitTesting(false)
     }
 
-    /// A band of light that crosses the glass every few seconds.
+    private var glinting: Bool {
+        state == .on && motionAllowed
+    }
+
+    /// A band of light that crosses the glass every few seconds. It rests beside the
+    /// shield, where the mask hides it.
     private var glint: some View {
-        TimelineView(.animation) { timeline in
-            let period = 7.0
-            let seconds = timeline.date.timeIntervalSinceReferenceDate
-            let progress = (seconds - (seconds / period).rounded(.down) * period) / 1.3
-            LinearGradient(colors: [.white.opacity(0), .white.opacity(0.5), .white.opacity(0)],
-                           startPoint: .leading, endPoint: .trailing)
-                .frame(width: width * 0.4, height: height * 1.5)
-                .rotationEffect(.degrees(22))
-                .offset(x: CGFloat(progress - 0.5) * width * 2.2)
-                .opacity(progress < 1 ? 1 : 0)
-        }
-        .blendMode(.plusLighter)
-        .mask { ShieldShape() }
-        .allowsHitTesting(false)
+        // The band lies on a layer of the shield's size, so that the mask is the shield
+        // and not a shield of the band's size.
+        Color.clear
+            .overlay {
+                LinearGradient(colors: [.white.opacity(0), .white.opacity(0.5), .white.opacity(0)],
+                               startPoint: .leading, endPoint: .trailing)
+                    .frame(width: width * 0.4, height: height * 1.5)
+                    .rotationEffect(.degrees(22))
+                    .keyframeAnimator(initialValue: GlintFrame(), trigger: glints) { band, frame in
+                        band.offset(x: frame.position * width * 1.1)
+                    } keyframes: { _ in
+                        KeyframeTrack(\.position) {
+                            LinearKeyframe(-1.0, duration: 0.01)
+                            LinearKeyframe(1.0, duration: 1.3, timingCurve: .easeInOut)
+                        }
+                    }
+            }
+            .blendMode(.plusLighter)
+            .mask { ShieldShape() }
+            .allowsHitTesting(false)
     }
 
     private var glyph: some View {
@@ -164,6 +185,11 @@ struct ShieldEmblem: View {
 private struct RingFrame {
     var scale = 1.0
     var opacity = 0.0
+}
+
+private struct GlintFrame {
+    /// Where the band is, in shield widths from the middle: beyond one it is out of sight.
+    var position = 1.0
 }
 
 /// Slow, slight swelling and shrinking, for light that should look alive.

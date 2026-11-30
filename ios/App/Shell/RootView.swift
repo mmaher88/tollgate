@@ -10,30 +10,44 @@ import SwiftUI
 struct RootView: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var router = AppRouter()
+    /// What the owner made of the sidebar and the tab bar on an iPad: which of the
+    /// sidebar's places are also in the bar, and the order of the sections.
+    @AppStorage("tabs.customization") private var customization: TabViewCustomization
 
     var body: some View {
         @Bindable var router = router
         TabView(selection: $router.tab) {
+            // The three tabs stay where they are; the rest can be arranged.
             Tab("Home", systemImage: "shield.lefthalf.filled", value: AppRouter.Tab.home) {
                 HomeView()
             }
+            .customizationID("home")
+            .customizationBehavior(.disabled, for: .sidebar, .tabBar)
             Tab("Activity", systemImage: "list.bullet.rectangle", value: AppRouter.Tab.activity) {
                 BlockLogView()
             }
+            .customizationID("activity")
+            .customizationBehavior(.disabled, for: .sidebar, .tabBar)
             Tab("Settings", systemImage: "gearshape", value: AppRouter.Tab.settings) {
                 SettingsView()
             }
+            .customizationID("settings")
+            .customizationBehavior(.disabled, for: .sidebar, .tabBar)
 
-            // The sections are the sidebar's. A window too narrow for a sidebar has none, and
-            // reaches these places through Settings.
+            // The sections are the sidebar's: they are not in the tab bar at the top of an
+            // iPad unless the owner drags one of their places there. A window too narrow
+            // for a sidebar has none, and reaches these places through Settings.
             TabSection("Blocking") {
                 Tab("Filter Lists", systemImage: "checklist", value: AppRouter.Tab.filterLists) {
                     NavigationStack { FilterListsView() }
                 }
+                .customizationID("filterLists")
                 Tab("My Rules", systemImage: "pencil.and.list.clipboard", value: AppRouter.Tab.myRules) {
                     NavigationStack { MyRulesView() }
                 }
+                .customizationID("myRules")
             }
+            .customizationID("section.blocking")
             .defaultVisibility(.hidden, for: .tabBar)
             .hidden(sizeClass == .compact)
 
@@ -41,13 +55,17 @@ struct RootView: View {
                 Tab("Allowed Sites", systemImage: "checkmark.shield", value: AppRouter.Tab.allowedSites) {
                     NavigationStack { HostListEditor.allowedSites }
                 }
+                .customizationID("allowedSites")
                 Tab("Never Filtered", systemImage: "lock.open", value: AppRouter.Tab.neverFiltered) {
                     NavigationStack { HostListEditor.neverFiltered }
                 }
+                .customizationID("neverFiltered")
                 Tab("Learned Pins", systemImage: "pin", value: AppRouter.Tab.learnedPins) {
                     NavigationStack { PinsView() }
                 }
+                .customizationID("learnedPins")
             }
+            .customizationID("section.exceptions")
             .defaultVisibility(.hidden, for: .tabBar)
             .hidden(sizeClass == .compact)
 
@@ -55,14 +73,18 @@ struct RootView: View {
                 Tab("Diagnostics", systemImage: "waveform.path.ecg", value: AppRouter.Tab.diagnostics) {
                     NavigationStack { DiagnosticsView() }
                 }
+                .customizationID("diagnostics")
                 Tab("Report a Problem", systemImage: "exclamationmark.bubble", value: AppRouter.Tab.report) {
                     NavigationStack { ReportView() }
                 }
+                .customizationID("report")
             }
+            .customizationID("section.support")
             .defaultVisibility(.hidden, for: .tabBar)
             .hidden(sizeClass == .compact)
         }
         .tabViewStyle(.sidebarAdaptable)
+        .tabViewCustomization($customization)
         .tabBarMinimizeBehavior(.onScrollDown)
         .protectionAccessory(shown: router.tab != .home)
         .tint(Palette.accent)

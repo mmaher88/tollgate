@@ -1,9 +1,10 @@
 name: screens
 
 # Runs the app in the iOS Simulator with a stand-in for the tunnel (the app's Demo), walks
-# through its screens on an iPhone and an iPad, in the light and the dark appearance, and
-# stores a picture of each as an artifact: what the app looks like, without a Mac. The two
-# devices are two jobs, each with an artifact of its own; the iPhone's is ready first.
+# through its screens in the light and the dark appearance, and stores a picture of each as
+# an artifact: what the app looks like, without a Mac. Every device is a job of its own
+# with an artifact of its own: an iPhone, a 13-inch and an 11-inch iPad, on which the app
+# arranges itself differently, and the iPhone that folds.
 on:
   # On a branch, whenever the interface changes. On main it is only run by hand.
   push:
@@ -28,7 +29,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        device: [iphone, ipad]
+        device: [iphone, ipad, ipad11, duo]
     name: walk (${{ matrix.device }})
     runs-on: xcode-27
     timeout-minutes: 45

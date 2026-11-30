@@ -45,7 +45,7 @@ struct ReportView: View {
             } header: {
                 Text("Sent with it")
             } footer: {
-                Text("The build, the device, the settings and the counters are always sent. Reports are public: each one is filed as an issue on github.com/\(repository), and the logs and blocks name sites this iPhone contacted.")
+                Text("The build, the device, the settings and the counters are always sent. Reports are public: each one is filed as an issue on github.com/\(repository), and the logs and blocks name sites this \(UIDevice.current.model) contacted.")
             }
 
             Section {
@@ -95,15 +95,14 @@ struct ReportView: View {
             } header: {
                 Text("GitHub token")
             } footer: {
-                Text("A fine-grained token that may only write issues: repository access to \(repository) alone, and the Issues permission set to Read and write. It is kept in this iPhone's keychain.")
+                Text("A fine-grained token that may only write issues: repository access to \(repository) alone, and the Issues permission set to Read and write. It is kept in this \(UIDevice.current.model)'s keychain.")
             }
         }
-        .onCanvas()
+        .formScreen(compactTitle: .inline)
         .navigationTitle("Report a problem")
         // The sidebar keeps this screen alive; the token may have been saved or removed in
         // the copy of it under Settings.
         .onAppear { hasToken = ReportToken.load() != nil }
-        .navigationBarTitleDisplayMode(.inline)
     }
 
     @ViewBuilder

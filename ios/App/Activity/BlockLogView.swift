@@ -15,6 +15,11 @@ struct BlockLogView: View {
     @State private var searching = false
     @State private var selected: Row?
     @State private var notice: Notice?
+    /// The width there is to lay out in; 0 until it is known.
+    @State private var width: CGFloat = 0
+
+    /// From this width on the picture of the blocks stands beside their list, not above it.
+    private static let twoPanes: CGFloat = 900
 
     enum Filter: String, CaseIterable, Identifiable {
         case all = "All"
@@ -71,74 +76,51 @@ struct BlockLogView: View {
         NavigationStack {
             let visible = shown
             let listed = rows(of: visible)
-            List {
-                Section {
-                    Picker("Show", selection: $filter) {
-                        ForEach(Filter.allCases) { Text($0.rawValue).tag($0) }
+            ZStack {
+                WidthProbe(width: $width)
+                if width >= Self.twoPanes {
+                    HStack(alignment: .top, spacing: 0) {
+                        summaryPane(visible)
+                            .frame(width: min(440, (width * 0.4).rounded()))
+                        List { blocks(listed) }
+                            .scrollContentBackground(.hidden)
                     }
-                    .pickerStyle(.segmented)
-                    .listRowBackground(Color.clear)
-                    .listRowInsets(EdgeInsets())
-                }
-                .listSectionSpacing(.compact)
-
-                if let notice {
-                    Section {
-                        noticeRow(notice)
-                    }
-                }
-
-                if tunnel.status != .connected {
-                    ContentUnavailableView("Protection is off", systemImage: "shield.slash",
-                                           description: Text("Blocks appear here while Tollgate is on."))
-                        .listRowBackground(Color.clear)
-                } else if listed.isEmpty {
-                    if search.isEmpty {
-                        ContentUnavailableView("Nothing blocked yet", systemImage: "checkmark.shield",
-                                               description: Text("Browse a site with ads and come back."))
-                            .listRowBackground(Color.clear)
-                    } else {
-                        ContentUnavailableView.search(text: search)
-                            .listRowBackground(Color.clear)
-                    }
-                } else {
-                    Section {
-                        ActivityChart(events: visible)
-                            .listRowInsets(EdgeInsets(top: 14, leading: 16, bottom: 14, trailing: 16))
-                        MostBlocked(events: visible) { host in
-                            search = host
-                            searching = true
+                } else if width > 0 {
+                    List {
+                        Section {
+                            filterPicker
+                                .listRowBackground(Color.clear)
+                                .listRowInsets(EdgeInsets())
                         }
-                    }
-                    Section {
-                        ForEach(listed) { row in
-                            Button {
-                                selected = row
-                            } label: {
-                                EventRow(event: row.event, count: row.count)
+                        .listSectionSpacing(.compact)
+
+                        if let notice {
+                            Section {
+                                noticeRow(notice)
                             }
-                            .buttonStyle(.plain)
-                            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                                if Self.allowable(row.event.host) {
-                                    Button("Allow", systemImage: "checkmark.shield") { allow(row.event.host) }
-                                        .tint(.green)
+                        }
+
+                        if tunnel.status == .connected, !visible.isEmpty {
+                            Section {
+                                ActivityChart(events: visible)
+                                    .listRowInsets(EdgeInsets(top: 14, leading: 16, bottom: 14, trailing: 16))
+                                let top = MostBlocked.entries(in: visible)
+                                if top.count > 1 {
+                                    MostBlocked(entries: top, choose: narrow(to:))
                                 }
                             }
-                            .swipeActions(edge: .leading) {
-                                Button("Copy", systemImage: "doc.on.doc") { copy(row.event) }
-                                    .tint(Palette.sky)
-                            }
-                            .contextMenu { actions(for: row.event) }
                         }
-                    } header: {
-                        Text("Newest first")
+
+                        blocks(listed)
                     }
+                    .scrollContentBackground(.hidden)
                 }
             }
-            .onCanvas()
+            .background { CanvasBackground() }
             .animation(.snappy, value: listed)
             .animation(.settle, value: notice)
             .navigationTitle("Activity")
+            .screenTitle(isTab: true)
             .searchable(text: $search, isPresented: $searching, prompt: "Domain or address")
             .sensoryFeedback(.selection, trigger: filter)
             .toolbar {
@@ -158,6 +140,87 @@ struct BlockLogView: View {
             }
             .sheet(item: $selected) { row in
                 BlockDetail(event: row.event, count: row.count) { actions(for: row.event) }
+            }
+        }
+    }
+
+    private var filterPicker: some View {
+        Picker("Show", selection: $filter) {
+            ForEach(Filter.allCases) { Text($0.rawValue).tag($0) }
+        }
+        .pickerStyle(.segmented)
+    }
+
+    /// Searches the list for a host chosen from the most blocked, with the search field
+    /// showing what the list has been narrowed to.
+    private func narrow(to host: String) {
+        search = host
+        searching = true
+    }
+
+    /// Beside the list in a wide window: the control that narrows the list, what the last
+    /// action did, and the picture of the listed blocks. It scrolls on its own, so the
+    /// picture stays in sight while the list moves.
+    private func summaryPane(_ visible: [TunnelEvent]) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                filterPicker
+                if let notice {
+                    noticeRow(notice).card()
+                }
+                if tunnel.status == .connected, !visible.isEmpty {
+                    ActivityChart(events: visible).card()
+                    let top = MostBlocked.entries(in: visible)
+                    if top.count > 1 {
+                        MostBlocked(entries: top, choose: narrow(to:)).card()
+                    }
+                }
+            }
+            .padding(.leading, 20)
+            .padding(.trailing, 4)
+            .padding(.vertical, 12)
+        }
+    }
+
+    /// The blocks themselves, newest first, or what there is to say when there are none.
+    @ViewBuilder
+    private func blocks(_ listed: [Row]) -> some View {
+        if tunnel.status != .connected {
+            ContentUnavailableView("Protection is off", systemImage: "shield.slash",
+                                   description: Text("Blocks appear here while Tollgate is on."))
+                .listRowBackground(Color.clear)
+        } else if listed.isEmpty {
+            if search.isEmpty {
+                ContentUnavailableView("Nothing blocked yet", systemImage: "checkmark.shield",
+                                       description: Text("Browse a site with ads and come back."))
+                    .listRowBackground(Color.clear)
+            } else {
+                ContentUnavailableView.search(text: search)
+                    .listRowBackground(Color.clear)
+            }
+        } else {
+            Section {
+                ForEach(listed) { row in
+                    Button {
+                        selected = row
+                    } label: {
+                        EventRow(event: row.event, count: row.count)
+                    }
+                    .buttonStyle(.plain)
+                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                        if Self.allowable(row.event.host) {
+                            Button("Allow", systemImage: "checkmark.shield") { allow(row.event.host) }
+                                .tint(.green)
+                        }
+                    }
+                    .swipeActions(edge: .leading) {
+                        Button("Copy", systemImage: "doc.on.doc") { copy(row.event) }
+                            .tint(Palette.sky)
+                    }
+                    .contextMenu { actions(for: row.event) }
+                }
+            } header: {
+                Text("Newest first")
             }
         }
     }
@@ -370,19 +433,20 @@ private struct ActivityChart: View {
 /// The hosts blocked most often among the listed blocks, each with a bar for its share of
 /// the first one's count. A tap on one searches the list for it.
 private struct MostBlocked: View {
-    var events: [TunnelEvent]
-    var choose: (String) -> Void
-
-    private struct Entry: Identifiable {
+    struct Entry: Identifiable {
         var host: String
         var count: Int
         var kind: TunnelEvent.Kind
         var id: String { host }
     }
 
+    var entries: [Entry]
+    var choose: (String) -> Void
+
     /// The four hosts with the most blocks; among equals, the one in the alphabet first, so
-    /// that the order does not change from one reading of the blocks to the next.
-    private var entries: [Entry] {
+    /// that the order does not change from one reading of the blocks to the next. A single
+    /// host is no ranking: show these only when there are two or more.
+    static func entries(in events: [TunnelEvent]) -> [Entry] {
         var counts: [String: Entry] = [:]
         for event in events {
             counts[event.host, default: Entry(host: event.host, count: 0, kind: event.kind)].count += 1
@@ -394,44 +458,50 @@ private struct MostBlocked: View {
     }
 
     var body: some View {
-        let top = entries
-        let most = max(top.first?.count ?? 1, 1)
-        if top.count > 1 {
-            VStack(alignment: .leading, spacing: 10) {
-                Text("Most blocked")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                ForEach(top) { entry in
-                    Button {
-                        choose(entry.host)
-                    } label: {
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack(alignment: .firstTextBaseline) {
-                                Text(entry.host)
-                                    .font(.subheadline)
-                                    .lineLimit(1)
-                                    .truncationMode(.middle)
-                                Spacer(minLength: 8)
-                                Text(entry.count, format: .number)
-                                    .font(.subheadline.weight(.semibold))
-                                    .monospacedDigit()
-                            }
-                            GeometryReader { geometry in
-                                Capsule()
-                                    .fill((entry.kind == .dns ? Palette.domains : Palette.requests).gradient)
-                                    .frame(width: max(4, geometry.size.width * CGFloat(entry.count) / CGFloat(most)))
-                            }
-                            .frame(height: 4)
+        let most = max(entries.first?.count ?? 1, 1)
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Most blocked")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.secondary)
+            ForEach(entries) { entry in
+                Button {
+                    choose(entry.host)
+                } label: {
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(alignment: .firstTextBaseline) {
+                            Text(entry.host)
+                                .font(.subheadline)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                            Spacer(minLength: 8)
+                            Text(entry.count, format: .number)
+                                .font(.subheadline.weight(.semibold))
+                                .monospacedDigit()
                         }
-                        .contentShape(.rect)
+                        GeometryReader { geometry in
+                            Capsule()
+                                .fill((entry.kind == .dns ? Palette.domains : Palette.requests).gradient)
+                                .frame(width: max(4, geometry.size.width * CGFloat(entry.count) / CGFloat(most)))
+                        }
+                        .frame(height: 4)
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("\(entry.host), blocked \(entry.count) times")
-                    .accessibilityHint("Shows its blocks")
+                    .contentShape(.rect)
                 }
+                .buttonStyle(.plain)
+                .accessibilityLabel("\(entry.host), blocked \(entry.count) times")
+                .accessibilityHint("Shows its blocks")
             }
-            .padding(.vertical, 4)
         }
+        .padding(.vertical, 4)
+    }
+}
+
+private extension View {
+    /// A card on the canvas, of the colour and the corners of a list's rows beside it.
+    func card() -> some View {
+        padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color(uiColor: .secondarySystemGroupedBackground), in: .rect(cornerRadius: 26))
     }
 }
 

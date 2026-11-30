@@ -99,7 +99,7 @@ struct SettingsView: View {
                     Text("Tollgate \(AppBuild.version), build \(AppBuild.label)")
                 }
             }
-            .onCanvas()
+            .formScreen(isTab: true)
             .navigationTitle("Settings")
             // On the List, so it also runs when a pushed editor pops back.
             .onAppear(perform: reload)
@@ -253,7 +253,7 @@ struct FilterListsView: View {
                 Button("Add a list", systemImage: "plus") { adding = true }
             }
         }
-        .onCanvas()
+        .formScreen()
         .animation(.settle, value: lists.state)
         .navigationTitle("Filter lists")
         // The sidebar keeps this screen alive, so it can be older than what is on disk:
@@ -384,9 +384,10 @@ struct MyRulesView: View {
         }
         .padding(.horizontal)
         .padding(.bottom, 8)
-        .frame(maxWidth: 760)
+        .frame(maxWidth: Column.readable)
         .frame(maxWidth: .infinity)
         .background { CanvasBackground() }
+        .screenTitle()
         .navigationTitle("My rules")
         // The sidebar keeps this screen alive; rules without unsaved edits are shown as
         // they are on disk now.
@@ -498,7 +499,7 @@ struct HostListEditor: View {
                 }
             }
         }
-        .onCanvas()
+        .formScreen()
         .animation(.settle, value: patterns)
         .navigationTitle(title)
         .onAppear { patterns = CoreConfig.load()[keyPath: keyPath] }
@@ -562,16 +563,17 @@ struct PinsView: View {
                 Text("Apps that reject the Tollgate certificate are passed through automatically, for up to 30 days at a time. Forget a host to filter it again.")
             }
             if !pins.isEmpty {
-                Button("Forget all", systemImage: "trash", role: .destructive) { forget(pins.map(\.host)) }
-                    // The icon of a row takes the list's tint, and would be the one thing
-                    // here that is not red.
-                    .tint(.red)
+                Button(role: .destructive) {
+                    forget(pins.map(\.host))
+                } label: {
+                    DestructiveLabel("Forget all", systemImage: "trash")
+                }
             }
             if let error {
                 StatusLine(text: error, tone: .failure)
             }
         }
-        .onCanvas()
+        .formScreen()
         .animation(.settle, value: pins)
         .navigationTitle("Learned pins")
         .task { await reload() }

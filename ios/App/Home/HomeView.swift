@@ -57,12 +57,7 @@ struct HomeView: View {
                 // whole pixel, the two together came out a fiftieth of a point wider than
                 // the screen, the shield's column grew to 0.36 of that, and so on without
                 // end: an iPad never drew its first frame.
-                Color.clear
-                    .onGeometryChange(for: CGFloat.self) { proxy in
-                        proxy.size.width.rounded()
-                    } action: { newWidth in
-                        width = newWidth
-                    }
+                WidthProbe(width: $width)
                 // Nothing is laid out before the width is known, so that an iPad does not
                 // show the iPhone's column for one frame.
                 if width > 0 { layout }

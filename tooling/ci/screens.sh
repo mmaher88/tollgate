@@ -3,18 +3,21 @@
 # iPhone or an iPad, in the dark and the light appearance. Needs the Xcode project and the
 # Rust core for the simulator (build-core-ios.sh --sim). Runs on the macOS CI runner.
 #
-#   screens.sh <output dir> <iphone|ipad>
+#   screens.sh <output dir> <iphone|ipad|ipad11|duo>
 #
-# The output directory gets one folder for each appearance, with the pictures as JPEGs of a
-# size that is quick to download and look at, and the walk's notes.txt.
+# ipad is the 13-inch one, ipad11 the 11-inch one, on which the app arranges itself
+# differently, and duo the iPhone that folds. The output directory gets one folder for
+# each appearance, with the pictures as JPEGs of a size that is quick to download and look
+# at, and the walk's notes.txt.
 #
 # One device to a run, and its simulator starts only after the build: the runner has 7 GB
 # of memory, and a build beside two simulators starting for the first time did not finish
 # in twenty minutes.
 set -euo pipefail
 
-OUT="${1:?usage: screens.sh <output dir> <iphone|ipad>}"
-DEVICE="${2:?usage: screens.sh <output dir> <iphone|ipad>}"
+USAGE="usage: screens.sh <output dir> <iphone|ipad|ipad11|duo>"
+OUT="${1:?$USAGE}"
+DEVICE="${2:?$USAGE}"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 mkdir -p "$OUT"
 OUT="$(cd "$OUT" && pwd)"
@@ -42,8 +45,10 @@ sys.exit("no simulator matches " + " or ".join(sys.argv[1:]))
 xcrun simctl list devices available
 case "$DEVICE" in
     iphone) IFS=$'\t' read -r UDID NAME < <(pick '^iPhone 1[5-9] Pro Max$' '^iPhone .*Pro Max$' '^iPhone .*Pro$' '^iPhone') ;;
-    ipad) IFS=$'\t' read -r UDID NAME < <(pick '^iPad Pro 13-inch' '^iPad Pro 11-inch' '^iPad Air 13-inch' '^iPad') ;;
-    *) echo "usage: screens.sh <output dir> <iphone|ipad>" >&2; exit 2 ;;
+    ipad) IFS=$'\t' read -r UDID NAME < <(pick '^iPad Pro 13-inch' '^iPad Air 13-inch' '^iPad') ;;
+    ipad11) IFS=$'\t' read -r UDID NAME < <(pick '^iPad Pro 11-inch' '^iPad Air 11-inch' '^iPad \(') ;;
+    duo) IFS=$'\t' read -r UDID NAME < <(pick '^iPhone Duo') ;;
+    *) echo "$USAGE" >&2; exit 2 ;;
 esac
 echo "$DEVICE: $NAME ($UDID)"
 
@@ -158,6 +163,10 @@ walk() { # walk <light|dark>
     for png in "$OUT/raw/$folder"/*.png; do
         sips -s format jpeg -s formatOptions 82 -Z 1600 "$png" \
             --out "$OUT/$folder/$(basename "${png%.png}").jpg" > /dev/null
+    done
+    # A picture of a device on its side comes as the screen is built, upright: turned here.
+    for jpg in "$OUT/$folder"/*landscape*.jpg; do
+        sips -r 270 "$jpg" > /dev/null
     done
     [ -f "$OUT/raw/$folder/notes.txt" ] && cp "$OUT/raw/$folder/notes.txt" "$OUT/$folder/notes.txt"
     echo "== $folder: $(ls "$OUT/$folder" | wc -l | tr -d ' ') files at $(date -u +%T)"

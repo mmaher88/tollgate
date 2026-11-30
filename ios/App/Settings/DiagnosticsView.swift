@@ -49,8 +49,10 @@ struct DiagnosticsView: View {
                     Task { await tunnel.sendForDisplay(.ping) }
                 }
                 .disabled(tunnel.status != .connected)
-                Button("Probe memory (kills the tunnel)", systemImage: "memorychip", role: .destructive) {
+                Button(role: .destructive) {
                     Task { await tunnel.sendForDisplay(.probeMemory) }
+                } label: {
+                    DestructiveLabel("Probe memory (kills the tunnel)", systemImage: "memorychip")
                 }
                 .disabled(tunnel.status != .connected)
                 if let reply = tunnel.lastReply {
@@ -72,10 +74,9 @@ struct DiagnosticsView: View {
                 }
             }
         }
-        .onCanvas()
+        .formScreen(compactTitle: .inline)
         .monospacedDigit()
         .navigationTitle("Diagnostics")
-        .navigationBarTitleDisplayMode(.inline)
         // The tunnel's heartbeat file, read at every change of status, whenever the app
         // comes to the front, and every two seconds while the tunnel runs: a tunnel
         // restarted while the app was suspended may report the same status before and after.
