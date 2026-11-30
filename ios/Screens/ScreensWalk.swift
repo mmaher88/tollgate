@@ -289,9 +289,14 @@ private final class Walk {
         note("no back button")
     }
 
+    /// Moves what is on the screen up by half its height: a finger put down low and
+    /// lifted high, with no flick at the end. (The app's own swipe did nothing to an
+    /// iPhone on its side: the picture after it was the picture before it.)
     func scroll() {
-        app.swipeUp()
-        pause(0.4)
+        let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.72))
+        let to = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.22))
+        from.press(forDuration: 0.05, thenDragTo: to, withVelocity: .default, thenHoldForDuration: 0.15)
+        pause(0.5)
     }
 
     func note(_ text: String) {
