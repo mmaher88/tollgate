@@ -112,8 +112,8 @@ phone.
 The `screens` workflow builds the Rust core for the simulator, starts such runs on an iPhone
 and an iPad, in the light and the dark appearance, and has a UI test
 (`ios/Screens/ScreensWalk.swift`) walk through every screen and keep a picture of each. The
-pictures are the workflow's `screens` artifact, with the walk's `notes.txt`, which says
-which steps it could not do. It runs on a branch whenever something under `ios/App` changes,
+pictures are the workflow's `screens-iphone` and `screens-ipad` artifacts, each with the
+walk's `notes.txt`, which says which steps it could not do. It runs on a branch whenever something under `ios/App` changes,
 and by hand:
 
 ```bash

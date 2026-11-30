@@ -24,6 +24,8 @@ struct Tile<Content: View>: View {
             .padding(TileMetrics.padding)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .glassEffect(.regular.tint(tint), in: .rect(cornerRadius: TileMetrics.corner))
+            // A tile that comes or goes forms out of the glass around it, or melts into it.
+            .glassEffectTransition(.materialize)
     }
 }
 

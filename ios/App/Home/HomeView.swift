@@ -48,31 +48,35 @@ struct HomeView: View {
     var body: some View {
         @Bindable var router = router
         NavigationStack(path: $router.homePath) {
-            layout
-                // Before the background, which has to see the real appearance to choose
-                // between its day and its night.
-                .onAurora()
-                .onGeometryChange(for: CGFloat.self) { proxy in
-                    proxy.size.width
-                } action: { newWidth in
-                    width = newWidth
+            Group {
+                // Nothing is laid out before the width is known, so that an iPad does not
+                // show the iPhone's column for one frame.
+                if width > 0 { layout } else { Color.clear }
+            }
+            // Before the background, which has to see the real appearance to choose
+            // between its day and its night.
+            .onAurora()
+            .onGeometryChange(for: CGFloat.self) { proxy in
+                proxy.size.width
+            } action: { newWidth in
+                width = newWidth
+            }
+            .background {
+                Aurora(energy: energy)
+                    .animation(.smooth(duration: 1.4), value: energy)
+                    .ignoresSafeArea()
+            }
+            .navigationTitle("Home")
+            .toolbarTitleDisplayMode(.inline)
+            .toolbar { toolbarItems }
+            .minimizesNavigationBarOnScroll()
+            .navigationDestination(for: HomeRoute.self) { route in
+                switch route {
+                case .diagnostics:
+                    DiagnosticsView()
+                        .navigationTransition(.zoom(sourceID: HomeRoute.diagnostics, in: namespace))
                 }
-                .background {
-                    Aurora(energy: energy)
-                        .animation(.smooth(duration: 1.4), value: energy)
-                        .ignoresSafeArea()
-                }
-                .navigationTitle("Home")
-                .toolbarTitleDisplayMode(.inline)
-                .toolbar { toolbarItems }
-                .minimizesNavigationBarOnScroll()
-                .navigationDestination(for: HomeRoute.self) { route in
-                    switch route {
-                    case .diagnostics:
-                        DiagnosticsView()
-                            .navigationTransition(.zoom(sourceID: HomeRoute.diagnostics, in: namespace))
-                    }
-                }
+            }
         }
     }
 
@@ -146,15 +150,12 @@ struct HomeView: View {
                 if let error = tunnel.lastError {
                     NoticeTile(systemImage: "exclamationmark.octagon.fill", color: Palette.requests,
                                title: "", message: error) { EmptyView() }
-                        .transition(.blurReplace)
                 }
                 if ConnectivityAssist.isAvailable, !connectivityAssistNoticeDismissed {
                     connectivityAssistNotice
-                        .transition(.blurReplace)
                 }
                 if tunnel.status == .connected {
                     counters(tunnel.stats ?? TunnelStats(), columns: columns)
-                        .transition(.blurReplace)
                 }
                 if columns >= 4 {
                     HStack(alignment: .top, spacing: TileMetrics.spacing) {

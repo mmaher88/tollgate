@@ -1,15 +1,20 @@
 #!/usr/bin/env bash
 # Runs the screens walk (ios/Screens) in the iOS Simulator and collects its pictures: on an
-# iPhone and an iPad, each in the light and the dark appearance. Needs the Xcode project
-# and the Rust core for the simulator (build-core-ios.sh --sim). Runs on the macOS CI runner.
+# iPhone or an iPad, in the dark and the light appearance. Needs the Xcode project and the
+# Rust core for the simulator (build-core-ios.sh --sim). Runs on the macOS CI runner.
 #
-#   screens.sh <output dir>
+#   screens.sh <output dir> <iphone|ipad>
 #
-# The output directory gets one folder for every device and appearance, with the pictures
-# as JPEGs of a size that is quick to download and look at, and the walk's notes.txt.
+# The output directory gets one folder for each appearance, with the pictures as JPEGs of a
+# size that is quick to download and look at, and the walk's notes.txt.
+#
+# One device to a run, and its simulator starts only after the build: the runner has 7 GB
+# of memory, and a build beside two simulators starting for the first time did not finish
+# in twenty minutes.
 set -euo pipefail
 
-OUT="${1:?usage: screens.sh <output dir>}"
+OUT="${1:?usage: screens.sh <output dir> <iphone|ipad>}"
+DEVICE="${2:?usage: screens.sh <output dir> <iphone|ipad>}"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 mkdir -p "$OUT"
 OUT="$(cd "$OUT" && pwd)"
@@ -35,24 +40,21 @@ sys.exit("no simulator matches " + " or ".join(sys.argv[1:]))
 }
 
 xcrun simctl list devices available
-IFS=$'\t' read -r PHONE PHONE_NAME < <(pick '^iPhone 1[5-9] Pro Max$' '^iPhone .*Pro Max$' '^iPhone .*Pro$' '^iPhone')
-IFS=$'\t' read -r PAD PAD_NAME < <(pick '^iPad Pro 13-inch' '^iPad Pro 11-inch' '^iPad Air 13-inch' '^iPad')
-echo "iPhone: $PHONE_NAME ($PHONE)"
-echo "iPad:   $PAD_NAME ($PAD)"
-
-# A simulator's first start on a fresh runner takes minutes, an iPad's close to ten. Both
-# start now, so that they are up by the time the build is done.
-xcrun simctl boot "$PHONE" 2>/dev/null || true
-xcrun simctl boot "$PAD" 2>/dev/null || true
+case "$DEVICE" in
+    iphone) IFS=$'\t' read -r UDID NAME < <(pick '^iPhone 1[5-9] Pro Max$' '^iPhone .*Pro Max$' '^iPhone .*Pro$' '^iPhone') ;;
+    ipad) IFS=$'\t' read -r UDID NAME < <(pick '^iPad Pro 13-inch' '^iPad Pro 11-inch' '^iPad Air 13-inch' '^iPad') ;;
+    *) echo "usage: screens.sh <output dir> <iphone|ipad>" >&2; exit 2 ;;
+esac
+echo "$DEVICE: $NAME ($UDID)"
 
 # The simulator needs no provisioning profile; the project asks for the ones of a device.
 SIGNING=(CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual PROVISIONING_PROFILE_SPECIFIER= DEVELOPMENT_TEAM=)
 
-# Built once, for the iPhone; the iPad runs the same build. A simulator of the runner's own
-# architecture only, since the Rust core is built for that one.
+# For a simulator of the runner's own architecture only, since the Rust core is built for
+# that one.
 set -o pipefail
 xcodebuild build-for-testing -project "$ROOT/ios/Tollgate.xcodeproj" -scheme TollgateScreens \
-    -configuration Debug -destination "id=$PHONE" -derivedDataPath "$DERIVED" \
+    -configuration Debug -destination "id=$UDID" -derivedDataPath "$DERIVED" \
     ONLY_ACTIVE_ARCH=YES "${SIGNING[@]}" 2>&1 | tee "$OUT/build.log" \
     | grep -E "error|warning: unre|BUILD|\*\*" || true
 if ! grep -q "TEST BUILD SUCCEEDED" "$OUT/build.log"; then
@@ -64,16 +66,20 @@ fi
 XCTESTRUN="$(find "$DERIVED/Build/Products" -maxdepth 1 -name '*.xctestrun' | head -n 1)"
 [ -n "$XCTESTRUN" ] || { echo "::error::the build left no .xctestrun file"; exit 1; }
 
-walk() { # walk <udid> <folder> <light|dark>
-    local udid="$1" folder="$2" appearance="$3"
-    xcrun simctl bootstatus "$udid" -b > /dev/null
-    xcrun simctl ui "$udid" appearance "$appearance"
-    xcrun simctl status_bar "$udid" override --time "9:41" --batteryState charged --batteryLevel 100 \
-        --wifiBars 3 --cellularBars 4 2>/dev/null || true
+echo "starting the simulator at $(date -u +%T)"
+xcrun simctl boot "$UDID" 2>/dev/null || true
+xcrun simctl bootstatus "$UDID" -b > /dev/null
+xcrun simctl status_bar "$UDID" override --time "9:41" --batteryState charged --batteryLevel 100 \
+    --wifiBars 3 --cellularBars 4 2>/dev/null || true
+echo "the simulator is up at $(date -u +%T)"
+
+walk() { # walk <light|dark>
+    local appearance="$1" folder="$DEVICE-$1"
+    xcrun simctl ui "$UDID" appearance "$appearance"
     mkdir -p "$OUT/raw/$folder"
     # TEST_RUNNER_ variables reach the test without the prefix.
     TEST_RUNNER_SCREENS_DIR="$OUT/raw/$folder" xcodebuild test-without-building \
-        -xctestrun "$XCTESTRUN" -destination "id=$udid" \
+        -xctestrun "$XCTESTRUN" -destination "id=$UDID" \
         -resultBundlePath "$OUT/raw/$folder.xcresult" > "$OUT/test-$folder.log" 2>&1 || true
     grep -E "Test Case|\*\* TEST" "$OUT/test-$folder.log" || true
     mkdir -p "$OUT/$folder"
@@ -88,14 +94,13 @@ walk() { # walk <udid> <folder> <light|dark>
             --out "$OUT/$folder/$(basename "${png%.png}").jpg" > /dev/null
     done
     [ -f "$OUT/raw/$folder/notes.txt" ] && cp "$OUT/raw/$folder/notes.txt" "$OUT/$folder/notes.txt"
-    echo "== $folder: $(ls "$OUT/$folder" | wc -l | tr -d ' ') files"
+    echo "== $folder: $(ls "$OUT/$folder" | wc -l | tr -d ' ') files at $(date -u +%T)"
     cat "$OUT/$folder/notes.txt" 2>/dev/null || echo "(no notes: the walk did not finish)"
 }
 
-# The two devices are walked side by side, each in the dark appearance and then the light.
-(walk "$PHONE" iphone-dark dark; walk "$PHONE" iphone-light light; xcrun simctl shutdown "$PHONE" || true) &
-(walk "$PAD" ipad-dark dark; walk "$PAD" ipad-light light; xcrun simctl shutdown "$PAD" || true) &
-wait
+walk dark
+walk light
+xcrun simctl shutdown "$UDID" || true
 
 rm -rf "$OUT/raw"
 count="$(find "$OUT" -name '*.jpg' | wc -l | tr -d ' ')"

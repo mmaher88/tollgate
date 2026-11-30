@@ -11,9 +11,9 @@ Linux: `cargo test --workspace` in `core/`.
 ## Looking at the interface
 
 The `screens` workflow walks through every screen of the app in the simulator, on an iPhone
-and an iPad, light and dark, and stores a picture of each in its `screens` artifact (see
-README, What the app looks like). After a change to the interface, download the artifact
-and look at the pictures before saying how the change looks: nothing else shows it. Read
+and an iPad, light and dark, and stores a picture of each in its `screens-iphone` and
+`screens-ipad` artifacts (see README, What the app looks like). After a change to the
+interface, download the artifacts and look at the pictures before saying how the change looks: nothing else shows it. Read
 `notes.txt` in each folder too; it lists the steps the walk could not do, which is how a
 renamed button or a screen that did not open shows up. A new screen needs a step in
 `ios/Screens/ScreensWalk.swift`.

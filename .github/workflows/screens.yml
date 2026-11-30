@@ -2,7 +2,8 @@ name: screens
 
 # Runs the app in the iOS Simulator with a stand-in for the tunnel (the app's Demo), walks
 # through its screens on an iPhone and an iPad, in the light and the dark appearance, and
-# stores a picture of each as an artifact: what the app looks like, without a Mac.
+# stores a picture of each as an artifact: what the app looks like, without a Mac. The two
+# devices are two jobs, each with an artifact of its own; the iPhone's is ready first.
 on:
   # On a branch, whenever the interface changes. On main it is only run by hand.
   push:
@@ -24,6 +25,11 @@ concurrency:
 
 jobs:
   walk:
+    strategy:
+      fail-fast: false
+      matrix:
+        device: [iphone, ipad]
+    name: walk (${{ matrix.device }})
     runs-on: xcode-27
     timeout-minutes: 45
     env:
@@ -52,12 +58,12 @@ jobs:
           cd ios && xcodegen generate
 
       - name: Walk through the screens
-        run: tooling/ci/screens.sh build/screens
+        run: tooling/ci/screens.sh build/screens ${{ matrix.device }}
 
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: screens
+          name: screens-${{ matrix.device }}
           path: build/screens
           retention-days: 14
           if-no-files-found: warn
