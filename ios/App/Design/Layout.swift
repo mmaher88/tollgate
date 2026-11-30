@@ -50,6 +50,48 @@ extension View {
     func screenTitle(compact: ToolbarTitleDisplayMode = .automatic, isTab: Bool = false) -> some View {
         modifier(ScreenTitle(compact: compact, isTab: isTab))
     }
+
+    /// For a screen the iPad's sidebar leads to directly: its name at the head of its
+    /// column, which stays while the rows pass under it. Nothing else says it. With the
+    /// sidebar away, the bar at the top names the section the place is in (two or three
+    /// places share it), and the first screen of a tab gets no title in that bar.
+    ///
+    /// - Parameter inset: How far the rows of the screen stand in from the column's edge.
+    func sidebarPlace(_ title: LocalizedStringKey, inset: CGFloat = 20) -> some View {
+        modifier(SidebarPlace(title: title, inset: inset))
+    }
+}
+
+extension EnvironmentValues {
+    /// True on a screen the iPad's sidebar leads to directly, which shows its name itself
+    /// (see `sidebarPlace`). A screen opened from one of these is not one.
+    @Entry var isSidebarPlace = false
+}
+
+private struct SidebarPlace: ViewModifier {
+    var title: LocalizedStringKey
+    var inset: CGFloat
+
+    func body(content: Content) -> some View {
+        content
+            .environment(\.isSidebarPlace, true)
+            // A bar and not an inset: the rows fade out under a bar the way they do under
+            // the system's own.
+            .safeAreaBar(edge: .top, spacing: 0) {
+                Text(title)
+                    .font(.largeTitle.bold())
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                    .accessibilityAddTraits(.isHeader)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, inset)
+                    .padding(.top, 4)
+                    .padding(.bottom, 6)
+                    .frame(maxWidth: Column.readable)
+                    // A finger put down on the name still moves the rows behind it.
+                    .allowsHitTesting(false)
+            }
+    }
 }
 
 private struct FormScreen: ViewModifier {
@@ -78,11 +120,14 @@ private struct ScreenTitle: ViewModifier {
     var isTab: Bool
 
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.isSidebarPlace) private var isSidebarPlace
 
     func body(content: Content) -> some View {
         let wide = sizeClass == .regular
+        // Said already, by the bar at the top or by the screen itself.
+        let said = isTab || isSidebarPlace
         content
             .toolbarTitleDisplayMode(wide ? .inline : compact)
-            .toolbar(removing: wide && isTab && Device.isPad ? .title : nil)
+            .toolbar(removing: wide && said && Device.isPad ? .title : nil)
     }
 }

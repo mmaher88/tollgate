@@ -1622,7 +1622,12 @@ App section above, it wins.
   window alone: a large iPhone on its side is as wide as a small iPad, has no sidebar,
   and keeps its tab bar at the bottom. A list
   or a form keeps its rows in a column of 720 points in the middle of a wide window,
-  under a small title; the list itself stays as wide as the window. Activity in a
+  under a small title; the list itself stays as wide as the window. A place opened
+  from the sidebar is the first screen of a tab, and the bar at the top shows no title
+  for one: the tab says it. For these places the tab does not. With the sidebar away
+  the bar names the section, which two or three places share. So each has its name at
+  the head of its column, in a bar of its own (`safeAreaBar`) under which the rows
+  fade out as they do under the system's bars (`sidebarPlace`). Activity in a
   window of 900 points or more has two panes: the chart and the most blocked hosts stay
   in sight on the left while the blocks scroll on the right. The blocks are one list in
   either arrangement, so the list keeps its place when a sidebar is shown or the iPad

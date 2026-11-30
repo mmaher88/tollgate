@@ -105,11 +105,26 @@ final class ScreensWalk: XCTestCase {
 
         if pad {
             // Upright, the sidebar lies over the screen and leaves once a place is chosen.
+            // The bar at the top then names the section the place is in, and the place
+            // says its own name, also over rows that pass under it.
             walk.launch("protected")
             if walk.sidebar(shown: true) {
                 walk.shot("sidebar")
                 if walk.open("Filter Lists") {
                     walk.shot("sidebar-filter-lists")
+                    walk.scroll()
+                    walk.shot("sidebar-filter-lists-2")
+                }
+            }
+            if walk.sidebar(shown: true), walk.open("My Rules") {
+                walk.shot("sidebar-my-rules")
+            }
+            // A screen opened from such a place has a bar with a title, as anywhere.
+            if walk.sidebar(shown: true), walk.open("Diagnostics") {
+                walk.shot("sidebar-diagnostics")
+                if walk.open("Report a problem") {
+                    walk.shot("sidebar-diagnostics-report")
+                    walk.back()
                 }
             }
 
@@ -121,6 +136,10 @@ final class ScreensWalk: XCTestCase {
             walk.shot("landscape-activity")
             walk.tab("Settings")
             walk.shot("landscape-settings")
+            // The sidebar's own entry: the row in Settings is written "Allowed sites".
+            if walk.open("Allowed Sites") {
+                walk.shot("landscape-allowed-sites")
+            }
             walk.tab("Home")
             if walk.sidebar(shown: false) {
                 walk.shot("landscape-wide-home")
@@ -270,10 +289,11 @@ private final class Walk {
         return false
     }
 
-    /// Taps a block in Activity's list: the first row in sight that names a time, which
-    /// the rows of the list do and nothing else that can be tapped does.
+    /// Taps a block in Activity's list: the first row in sight that names a time of day,
+    /// which the rows of the list do and nothing else that can be tapped does. By its
+    /// digits: what stands between a time and its AM is not the space a keyboard types.
     func openBlock() -> Bool {
-        let rows = app.buttons.matching(NSPredicate(format: "label CONTAINS ' AM' OR label CONTAINS ' PM'"))
+        let rows = app.buttons.matching(NSPredicate(format: "label MATCHES %@", "(?s).*[0-9]:[0-9][0-9].*"))
         for index in 0..<min(rows.count, 12) {
             let row = rows.element(boundBy: index)
             if row.isHittable {
@@ -282,7 +302,13 @@ private final class Walk {
                 return true
             }
         }
-        note("no block in sight to open")
+        // By where the rows are, then: the list is the whole screen, or its right side
+        // where Activity has two panes. A block that opened has a Done button.
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.45)).tap()
+        if app.buttons["Done"].waitForExistence(timeout: 3) { return true }
+        // Say what the buttons here are called.
+        let found = app.buttons.allElementsBoundByIndex.prefix(24).map { "\($0.label) [\($0.identifier)]" }
+        note("no block in sight to open among: \(found.joined(separator: ", "))")
         return false
     }
 

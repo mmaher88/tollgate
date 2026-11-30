@@ -43,13 +43,15 @@ struct RootView: View {
             // The sections are the sidebar's: they are not in the tab bar at the top of an
             // iPad unless the owner drags one of their places there. Where there is no
             // sidebar there are none, and these places are reached through Settings.
+            // Reached from the sidebar a place has no screen before it and nothing that
+            // names it, so each says its own name (`sidebarPlace`).
             TabSection("Blocking") {
                 Tab("Filter Lists", systemImage: "checklist", value: AppRouter.Tab.filterLists) {
-                    NavigationStack { FilterListsView() }.tint(Palette.accent)
+                    NavigationStack { FilterListsView().sidebarPlace("Filter lists") }.tint(Palette.accent)
                 }
                 .customizationID("filterLists")
                 Tab("My Rules", systemImage: "pencil.and.list.clipboard", value: AppRouter.Tab.myRules) {
-                    NavigationStack { MyRulesView() }.tint(Palette.accent)
+                    NavigationStack { MyRulesView().sidebarPlace("My rules", inset: 16) }.tint(Palette.accent)
                 }
                 .customizationID("myRules")
             }
@@ -59,15 +61,15 @@ struct RootView: View {
 
             TabSection("Exceptions") {
                 Tab("Allowed Sites", systemImage: "checkmark.shield", value: AppRouter.Tab.allowedSites) {
-                    NavigationStack { HostListEditor.allowedSites }.tint(Palette.accent)
+                    NavigationStack { HostListEditor.allowedSites.sidebarPlace("Allowed sites") }.tint(Palette.accent)
                 }
                 .customizationID("allowedSites")
                 Tab("Never Filtered", systemImage: "lock.open", value: AppRouter.Tab.neverFiltered) {
-                    NavigationStack { HostListEditor.neverFiltered }.tint(Palette.accent)
+                    NavigationStack { HostListEditor.neverFiltered.sidebarPlace("Never filtered") }.tint(Palette.accent)
                 }
                 .customizationID("neverFiltered")
                 Tab("Learned Pins", systemImage: "pin", value: AppRouter.Tab.learnedPins) {
-                    NavigationStack { PinsView() }.tint(Palette.accent)
+                    NavigationStack { PinsView().sidebarPlace("Learned pins") }.tint(Palette.accent)
                 }
                 .customizationID("learnedPins")
             }
@@ -77,11 +79,11 @@ struct RootView: View {
 
             TabSection("Support") {
                 Tab("Diagnostics", systemImage: "waveform.path.ecg", value: AppRouter.Tab.diagnostics) {
-                    NavigationStack { DiagnosticsView() }.tint(Palette.accent)
+                    NavigationStack { DiagnosticsView().sidebarPlace("Diagnostics") }.tint(Palette.accent)
                 }
                 .customizationID("diagnostics")
                 Tab("Report a Problem", systemImage: "exclamationmark.bubble", value: AppRouter.Tab.report) {
-                    NavigationStack { ReportView() }.tint(Palette.accent)
+                    NavigationStack { ReportView().sidebarPlace("Report a problem") }.tint(Palette.accent)
                 }
                 .customizationID("report")
             }

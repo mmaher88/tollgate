@@ -68,7 +68,9 @@ struct DiagnosticsView: View {
 
             Section {
                 NavigationLink {
-                    ReportView()
+                    // Opened from here it has a bar with its title, also where this screen
+                    // is one that names itself.
+                    ReportView().environment(\.isSidebarPlace, false)
                 } label: {
                     SettingsLabel(title: "Report a problem", systemImage: "exclamationmark.bubble.fill", color: .red)
                 }
