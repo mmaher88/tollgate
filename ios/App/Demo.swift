@@ -186,15 +186,21 @@ final class DemoTunnel {
         stats.bytesPassthrough = 1_310_000_000
         stats.connectionResets = 64
         stats.cpuMillis = 41_300
-        var at = UInt64(Date().timeIntervalSince1970) - 2
-        for _ in 0..<64 {
-            events.append(block(at: at))
-            at -= UInt64.random(in: 2...34, using: &random)
+        // The last twenty minutes of blocks: pages loading, with quiet between them.
+        var at = UInt64(Date().timeIntervalSince1970) - 3
+        for _ in 0..<14 {
+            for _ in 0..<Int.random(in: 2...11, using: &random) {
+                events.append(block(at: at))
+                at -= UInt64.random(in: 0...3, using: &random)
+            }
+            at -= UInt64.random(in: 20...140, using: &random)
         }
     }
 
-    /// A little more traffic since the last time the app asked.
+    /// A little more traffic since the last time the app asked. None in a run that asked
+    /// for stillness, where two pictures of one screen have to come out the same.
     private func advance() {
+        guard !Demo.still else { return }
         let queries = UInt64.random(in: 0...7, using: &random)
         let requests = UInt64.random(in: 0...11, using: &random)
         stats.dnsQueries += queries

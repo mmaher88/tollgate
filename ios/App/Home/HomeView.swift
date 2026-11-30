@@ -71,7 +71,9 @@ struct HomeView: View {
             .navigationTitle("Home")
             .toolbarTitleDisplayMode(.inline)
             .toolbar { toolbarItems }
-            .minimizesNavigationBarOnScroll()
+            // The bar, and the status bar with it, stand on the aurora like everything else
+            // on this screen: light on dark in either appearance.
+            .toolbarColorScheme(.dark, for: .navigationBar)
             // At launch, and again whenever Home comes back into sight: a tunnel
             // configuration or a certificate that could not be loaded is tried again, and
             // changes to the lists made in Settings and not applied there are applied.
@@ -109,7 +111,9 @@ struct HomeView: View {
         case .column:
             ScrollView {
                 VStack(spacing: 26) {
-                    HomeHero(arrangement: .stacked, shieldWidth: 184)
+                    // A little over half the width: imposing on a large phone, and on a small
+                    // one still leaving the first tile in sight.
+                    HomeHero(arrangement: .stacked, shieldWidth: min(250, max(168, width * 0.56)))
                         .padding(.top, 14)
                     // At the largest text sizes a tile needs the whole width.
                     board(columns: dynamicTypeSize.isAccessibilitySize ? 1 : 2)
@@ -125,7 +129,7 @@ struct HomeView: View {
         case .banner:
             ScrollView {
                 VStack(spacing: 28) {
-                    HomeHero(arrangement: .banner, shieldWidth: 136)
+                    HomeHero(arrangement: .banner, shieldWidth: 168)
                         .padding(.top, 18)
                     board(columns: 4)
                 }
@@ -141,7 +145,7 @@ struct HomeView: View {
             }
         case .sideBySide:
             HStack(spacing: 0) {
-                HomeHero(arrangement: .stacked, shieldWidth: 236)
+                HomeHero(arrangement: .stacked, shieldWidth: 250)
                     .frame(width: min(440, width * 0.36))
                     .frame(maxHeight: .infinity)
                 ScrollView {
@@ -302,7 +306,8 @@ struct HomeView: View {
 
 extension View {
     /// On iOS 27 the navigation bar steps back while the content scrolls down, and returns
-    /// when it scrolls up.
+    /// when it scrolls up. For long lists. Not for Home, whose tiles would then run into
+    /// the status bar with nothing to soften the edge.
     @ViewBuilder
     func minimizesNavigationBarOnScroll() -> some View {
         if #available(iOS 27, *) {

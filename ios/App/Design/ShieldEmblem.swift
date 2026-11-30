@@ -26,7 +26,6 @@ struct ShieldEmblem: View {
 
     var body: some View {
         ZStack {
-            glow
             ring
             Color.clear
                 .glassEffect(.regular, in: ShieldShape())
@@ -37,6 +36,9 @@ struct ShieldEmblem: View {
             glyph
         }
         .frame(width: width, height: height)
+        // Behind the shields and not among them: a stack gives its flexible layers the size
+        // of its largest one, and the glow is larger than the shield.
+        .background { glow }
         .scaleEffect(state == .off ? 0.94 : 1)
         .animation(.protection, value: state)
         .contentShape(ShieldShape())
@@ -49,10 +51,10 @@ struct ShieldEmblem: View {
 
     private var glow: some View {
         Circle()
-            .fill(RadialGradient(colors: [Palette.mint.opacity(0.7), Palette.aqua.opacity(0.28), Palette.aqua.opacity(0)],
-                                 center: .center, startRadius: 0, endRadius: width * 0.95))
-            .frame(width: width * 1.9, height: width * 1.9)
-            .blur(radius: width * 0.06)
+            .fill(RadialGradient(colors: [Palette.mint.opacity(0.75), Palette.aqua.opacity(0.32), Palette.aqua.opacity(0)],
+                                 center: .center, startRadius: 0, endRadius: width * 0.72))
+            .frame(width: width * 1.44, height: width * 1.44)
+            .blur(radius: width * 0.05)
             .opacity(state == .on ? 0.9 : state == .working ? 0.4 : 0)
             .modifier(Breathing(active: state == .on && motionAllowed, amount: 0.05))
             .allowsHitTesting(false)
@@ -60,19 +62,21 @@ struct ShieldEmblem: View {
 
     private var ring: some View {
         ShieldShape()
-            .stroke(Palette.mintPale, lineWidth: 2)
+            .stroke(Palette.mintPale, lineWidth: 1.5)
             .keyframeAnimator(initialValue: RingFrame(), trigger: pulse &+ touches) { content, frame in
                 content
                     .scaleEffect(frame.scale)
                     .opacity(frame.opacity)
             } keyframes: { _ in
+                // Straight runs with an easing curve. A cubic run through the jump at the
+                // start overshoots, and the ring stays bright until it is at its widest.
                 KeyframeTrack(\.scale) {
                     LinearKeyframe(1.0, duration: 0.01)
-                    CubicKeyframe(1.42, duration: 1.2)
+                    LinearKeyframe(1.17, duration: 1.1, timingCurve: .easeOut)
                 }
                 KeyframeTrack(\.opacity) {
-                    LinearKeyframe(0.65, duration: 0.01)
-                    CubicKeyframe(0.0, duration: 1.2)
+                    LinearKeyframe(0.6, duration: 0.01)
+                    LinearKeyframe(0.0, duration: 1.1, timingCurve: .easeOut)
                 }
             }
             .allowsHitTesting(false)

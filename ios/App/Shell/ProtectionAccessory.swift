@@ -69,7 +69,7 @@ struct ProtectionAccessory: View {
         if lists.isBusy || summary.shield == .working {
             ProgressView()
         } else if summary.shield == .on {
-            PulseMeter(samples: pulse.samples, slots: 16)
+            PulseMeter(samples: pulse.samples, slots: 16, onAurora: false)
                 .frame(width: 62, height: 20)
         } else {
             Button("Turn On") {

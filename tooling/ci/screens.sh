@@ -73,6 +73,20 @@ xcrun simctl status_bar "$UDID" override --time "9:41" --batteryState charged --
     --wifiBars 3 --cellularBars 4 2>/dev/null || true
 echo "the simulator is up at $(date -u +%T)"
 
+# Copies the app's crash reports of this run into the output, and prints the start of each.
+crashes() {
+    mkdir -p "$OUT/crashes"
+    find "$HOME/Library/Logs/DiagnosticReports" -name 'Tollgate*' -newer "$OUT/build.log" \
+        -exec cp {} "$OUT/crashes/" ';' 2>/dev/null || true
+    for report in "$OUT/crashes"/*; do
+        [ -f "$report" ] || continue
+        echo "== crash report $(basename "$report")"
+        head -c 4000 "$report" || true
+        echo
+    done
+    rmdir "$OUT/crashes" 2>/dev/null || true
+}
+
 # The app is started once on its own first: a walk of an app that crashes at launch, or
 # that never gets round to drawing, takes a quarter of an hour to say nothing. What the app
 # writes to its console is kept, and after twelve seconds a picture of the screen and a
@@ -87,39 +101,35 @@ sleep 12
 xcrun simctl io "$UDID" screenshot "$OUT/launch.png" > /dev/null 2>&1 || true
 PID="$(sed -n "s/^$TOLLGATE_BUNDLE_ID: \([0-9][0-9]*\).*/\1/p" "$OUT/launch.log" | head -n 1)"
 if ! kill -0 "$LAUNCH" 2>/dev/null || [ -z "$PID" ] || ! kill -0 "$PID" 2>/dev/null; then
-    echo "::error::the app did not stay up for twelve seconds; its console follows, and its crash report at the end"
+    echo "::error::the app did not stay up for twelve seconds; its console and its crash report follow"
     tail -n 60 "$OUT/launch.log" || true
-    STUCK=crashed
+    kill "$LAUNCH" 2>/dev/null || true
+    sleep 15 # the crash report takes a moment to be written
+    crashes
+    exit 1
 else
-    sample "$PID" 3 -file "$OUT/sample.txt" > /dev/null 2>&1 || true
-    STUCK="$(python3 - "$OUT/sample.txt" <<'EOF'
-import re, sys
-try:
-    text = open(sys.argv[1], errors="replace").read()
-except OSError:
-    print("unknown"); sys.exit()
-# The main thread's part of the call graph: from its heading to the next thread's.
-match = re.search(r"^\s*(\d+) Thread_\w+[^\n]*com\.apple\.main-thread[^\n]*\n(.*?)(?=^\s*\d+ Thread_|\Z)", text, re.S | re.M)
-if not match:
-    print("unknown"); sys.exit()
-total = int(match.group(1))
-waiting = max([int(n) for n in re.findall(r"(\d+) mach_msg2?_trap", match.group(2))] or [0])
-print("no" if total and waiting >= total * 0.7 else "yes")
-EOF
-)"
+    # What the app's threads are doing, from sample, or from the debugger where sample
+    # may not look into the process.
+    sudo sample "$PID" 3 -file "$OUT/sample.txt" > "$OUT/sample.log" 2>&1 || true
+    if [ ! -s "$OUT/sample.txt" ]; then
+        cat "$OUT/sample.log" || true
+        lldb --batch -p "$PID" -o "thread backtrace all" -o detach > "$OUT/sample.txt" 2>&1 || true
+    fi
+    rm -f "$OUT/sample.log"
+    STATE="$("$ROOT/tooling/ci/main-thread.py" "$OUT/sample.txt")"
     xcrun simctl terminate "$UDID" "$TOLLGATE_BUNDLE_ID" || true
 fi
 kill "$LAUNCH" 2>/dev/null || true
-echo "launched alone: stuck=$STUCK"
-if [ "$STUCK" = yes ]; then
+echo "launched alone: the main thread is $STATE"
+if [ "$STATE" = busy ]; then
     echo "::error::the app's main thread is busy a quarter of a minute after launch; what it is doing:"
-    awk '/com.apple.main-thread/ {show=1} show {print} /^ *[0-9]+ Thread_/ && !/main-thread/ {if (show) exit}' \
-        "$OUT/sample.txt" | cut -c1-240 | head -n 140
+    "$ROOT/tooling/ci/main-thread.py" --show "$OUT/sample.txt"
     sips -s format jpeg -s formatOptions 80 -Z 1600 "$OUT/launch.png" --out "$OUT/launch.jpg" > /dev/null 2>&1 || true
     rm -f "$OUT/launch.png"
     exit 1
 fi
 rm -f "$OUT/launch.png"
+[ "$STATE" = waiting ] && sudo rm -f "$OUT/sample.txt"
 
 walk() { # walk <light|dark>
     local appearance="$1" folder="$DEVICE-$1"
@@ -150,17 +160,8 @@ walk dark
 walk light
 xcrun simctl shutdown "$UDID" || true
 
-# Crash reports of the app from this run, if any.
-mkdir -p "$OUT/crashes"
-find "$HOME/Library/Logs/DiagnosticReports" -name 'Tollgate*' -newer "$OUT/build.log" \
-    -exec cp {} "$OUT/crashes/" \; 2>/dev/null || true
-for report in "$OUT/crashes"/*; do
-    [ -f "$report" ] || continue
-    echo "== crash report $(basename "$report")"
-    head -c 6000 "$report" || true
-    echo
-done
-rmdir "$OUT/crashes" 2>/dev/null || true
+# A crash during the walk leaves its report as well.
+crashes
 
 rm -rf "$OUT/raw"
 count="$(find "$OUT" -name '*.jpg' | wc -l | tr -d ' ')"

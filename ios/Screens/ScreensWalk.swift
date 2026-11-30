@@ -54,6 +54,9 @@ final class ScreensWalk: XCTestCase {
         walk.tapAt(x: 0.5, y: 0.5)
         walk.shot("activity-detail")
         walk.open("Done")
+        if walk.open("Domains") {
+            walk.shot("activity-domains")
+        }
 
         walk.tab("Settings")
         walk.shot("settings")
@@ -80,9 +83,12 @@ final class ScreensWalk: XCTestCase {
             walk.back()
         }
 
-        // Protection off, then turned on.
+        // Protection off: what the other tabs show above the tab bar, then turned on.
         walk.launch("off")
         walk.shot("off")
+        walk.tab("Settings")
+        walk.shot("off-settings")
+        walk.tab("Home")
         if walk.open("Turn On") {
             walk.shot("starting", after: 0.3)
             walk.shot("started", after: 3)
@@ -155,9 +161,15 @@ private final class Walk {
 
     /// Selects a tab by its title, in the tab bar or, where there is none, the sidebar.
     func tab(_ title: String) {
-        if !tapFirst(of: [app.tabBars.buttons[title], app.buttons[title], app.staticTexts[title]], within: 4) {
-            note("no tab \(title)")
+        for _ in 0..<2 {
+            if tapFirst(of: [app.tabBars.buttons[title], app.buttons[title]], within: 3, scrolling: false) { return }
+            // While the content is scrolled the tab bar is folded down to the tab that is
+            // showing. Back at the top it opens again.
+            app.swipeDown(velocity: .fast)
+            app.swipeDown(velocity: .fast)
+            pause(0.6)
         }
+        note("no tab \(title)")
     }
 
     /// Taps the first button, link or cell with this label. True when it was there.
@@ -182,10 +194,10 @@ private final class Walk {
     }
 
     /// Taps the first of `candidates` that is on the screen and can be tapped, looking for
-    /// `timeout` seconds; scrolls once when one is there but out of sight.
-    private func tapFirst(of candidates: [XCUIElement], within timeout: TimeInterval) -> Bool {
+    /// `timeout` seconds; with `scrolling`, scrolls once when one is there but out of sight.
+    private func tapFirst(of candidates: [XCUIElement], within timeout: TimeInterval, scrolling: Bool = true) -> Bool {
         let deadline = Date(timeIntervalSinceNow: timeout)
-        var scrolled = false
+        var scrolled = !scrolling
         repeat {
             for candidate in candidates {
                 let element = candidate.firstMatch

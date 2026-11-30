@@ -23,7 +23,7 @@ struct BlockedTile: View {
                     if let started = stats.tunnelStartedAt {
                         Text("since \(started, format: Self.sinceFormat(started))")
                             .font(.subheadline)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color.onAuroraSecondary)
                             .lineLimit(1)
                     }
                 }
@@ -32,7 +32,7 @@ struct BlockedTile: View {
                     .padding(.top, 2)
                 Text(recentText)
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.onAuroraSecondary)
                     .contentTransition(.numericText())
                     .animation(.snappy, value: pulse.recentTotal)
             }
@@ -59,6 +59,9 @@ struct PulseMeter: View {
     var samples: [BlockPulse.Sample]
     /// How many moments the meter has room for.
     var slots = BlockPulse.capacity
+    /// False where the meter stands on the system's own background and not on the aurora,
+    /// and has to be read in the light appearance too.
+    var onAurora = true
 
     var body: some View {
         GeometryReader { geometry in
@@ -71,7 +74,7 @@ struct PulseMeter: View {
                 }
                 ForEach(shown) { sample in
                     Capsule()
-                        .fill(sample.total > 0 ? AnyShapeStyle(Self.lit) : AnyShapeStyle(.white.opacity(0.22)))
+                        .fill(style(lit: sample.total > 0))
                         .frame(height: max(3, geometry.size.height * CGFloat(sample.total) / CGFloat(peak)))
                         .frame(maxWidth: .infinity)
                 }
@@ -80,6 +83,13 @@ struct PulseMeter: View {
         }
         .animation(.snappy(duration: 0.45), value: samples)
         .accessibilityHidden(true)
+    }
+
+    private func style(lit: Bool) -> AnyShapeStyle {
+        if onAurora {
+            return lit ? AnyShapeStyle(Self.lit) : AnyShapeStyle(.white.opacity(0.22))
+        }
+        return lit ? AnyShapeStyle(Palette.accent.gradient) : AnyShapeStyle(.tertiary)
     }
 
     private static let lit = LinearGradient(colors: [Palette.mintPale, Palette.aqua], startPoint: .top, endPoint: .bottom)
@@ -114,7 +124,7 @@ struct CounterTile: View {
                 }
                 Text(caption)
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.onAuroraSecondary)
                     .lineLimit(2, reservesSpace: true)
             }
         }
@@ -182,7 +192,7 @@ struct ConnectionsTile: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 5) {
                 Circle().fill(color).frame(width: 7, height: 7)
-                Text(name).font(.caption).foregroundStyle(.secondary)
+                Text(name).font(.caption).foregroundStyle(Color.onAuroraSecondary)
             }
             CountText(value: count)
                 .font(.system(.subheadline, design: .rounded, weight: .semibold))
@@ -218,7 +228,7 @@ struct DataTile: View {
                 .monospacedDigit()
                 .contentTransition(.numericText())
                 .animation(.snappy, value: bytes)
-            Text(name).font(.caption).foregroundStyle(.secondary)
+            Text(name).font(.caption).foregroundStyle(Color.onAuroraSecondary)
         }
     }
 
@@ -247,14 +257,14 @@ struct TunnelTile: View {
     private static let memoryLimit = 50.0 * 1024 * 1024
 
     var body: some View {
-        Tile {
+        Tile(interactive: true) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
                     TileHeader(title: "Tunnel", systemImage: "waveform.path.ecg")
                     Spacer()
                     Image(systemName: "chevron.forward")
                         .font(.footnote.weight(.semibold))
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(Color.onAuroraTertiary)
                 }
                 if let stats {
                     HStack(alignment: .firstTextBaseline) {
@@ -267,7 +277,7 @@ struct TunnelTile: View {
                 } else {
                     Text("Build, counters, and reporting a problem")
                         .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.onAuroraSecondary)
                 }
             }
         }
@@ -281,7 +291,7 @@ struct TunnelTile: View {
             Text(value)
                 .font(.system(.title3, design: .rounded, weight: .semibold))
                 .monospacedDigit()
-            Text(name).font(.caption).foregroundStyle(.secondary)
+            Text(name).font(.caption).foregroundStyle(Color.onAuroraSecondary)
         }
     }
 }
@@ -295,7 +305,7 @@ struct NoticeTile<Actions: View>: View {
     @ViewBuilder var actions: Actions
 
     var body: some View {
-        Tile(tint: color.opacity(0.22)) {
+        Tile {
             HStack(alignment: .top, spacing: 12) {
                 Image(systemName: systemImage)
                     .font(.title2)
@@ -307,7 +317,7 @@ struct NoticeTile<Actions: View>: View {
                     }
                     Text(message)
                         .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.onAuroraSecondary)
                         .textSelection(.enabled)
                     actions
                         .padding(.top, 2)

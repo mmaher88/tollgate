@@ -10,12 +10,15 @@ enum TileMetrics {
 /// A pane of Liquid Glass that holds one thing: a number, a chart, a step to take. Tiles
 /// stand on the aurora inside one `GlassEffectContainer`.
 struct Tile<Content: View>: View {
-    /// A colour that says the tile is about something: orange for a warning, say.
+    /// A colour that says the tile is about something.
     var tint: Color?
+    /// Whether the glass answers a touch, as a button's does: for a tile that is one.
+    var interactive: Bool
     var content: Content
 
-    init(tint: Color? = nil, @ViewBuilder content: () -> Content) {
+    init(tint: Color? = nil, interactive: Bool = false, @ViewBuilder content: () -> Content) {
         self.tint = tint
+        self.interactive = interactive
         self.content = content()
     }
 
@@ -23,7 +26,9 @@ struct Tile<Content: View>: View {
         content
             .padding(TileMetrics.padding)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .glassEffect(.regular.tint(tint), in: .rect(cornerRadius: TileMetrics.corner))
+            // The whole pane takes a touch, not only what is written on it.
+            .contentShape(.rect(cornerRadius: TileMetrics.corner))
+            .glassEffect(.regular.tint(tint).interactive(interactive), in: .rect(cornerRadius: TileMetrics.corner))
             // A tile that comes or goes forms out of the glass around it, or melts into it.
             .glassEffectTransition(.materialize)
     }
@@ -39,7 +44,7 @@ struct TileHeader: View {
             .font(.caption.weight(.semibold))
             .textCase(.uppercase)
             .labelIconToTitleSpacing(6)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(Color.onAuroraSecondary)
             .lineLimit(1)
             .minimumScaleFactor(0.8)
     }
@@ -109,6 +114,14 @@ struct StatusChip: View {
             .padding(.vertical, 5)
             .background(color.opacity(0.16), in: .capsule)
     }
+}
+
+extension Color {
+    /// Small print on the aurora and on the glass over it. Set, and not left to the
+    /// system's secondary style, which on glass over the daytime aurora comes out too
+    /// close to the glass.
+    static let onAuroraSecondary = Color.white.opacity(0.72)
+    static let onAuroraTertiary = Color.white.opacity(0.45)
 }
 
 extension View {

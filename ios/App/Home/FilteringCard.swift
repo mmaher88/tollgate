@@ -46,7 +46,7 @@ struct FilteringCard: View {
         } detail: {
             Text(listsDetail)
                 .font(.footnote)
-                .foregroundStyle(lists.state.isFailure ? AnyShapeStyle(Palette.requests) : AnyShapeStyle(.secondary))
+                .foregroundStyle(lists.state.isFailure ? AnyShapeStyle(Palette.requests) : AnyShapeStyle(Color.onAuroraSecondary))
             switch lists.state {
             case let .downloading(done, total):
                 ProgressView(value: Double(done), total: Double(max(total, 1)))
@@ -114,7 +114,7 @@ struct FilteringCard: View {
                 .background(.white.opacity(0.16), in: .circle)
             Text(text)
                 .font(.footnote)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color.onAuroraSecondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -169,7 +169,7 @@ struct FilteringCard: View {
         } detail: {
             Text(httpsDetail)
                 .font(.footnote)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color.onAuroraSecondary)
         }
     }
 

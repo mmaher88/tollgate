@@ -132,6 +132,7 @@ struct BlockLogView: View {
             .animation(.snappy, value: listed)
             .animation(.settle, value: notice)
             .navigationTitle("Activity")
+            .minimizesNavigationBarOnScroll()
             .searchable(text: $search, prompt: "Domain or address")
             .sensoryFeedback(.selection, trigger: filter)
             .toolbar {

@@ -43,6 +43,10 @@ final class BlockPulse {
 
     /// Takes a reading of the tunnel's counters; nil when the tunnel gave none.
     func record(_ stats: TunnelStats?) {
+        #if DEBUG
+        // A demo run that asked for stillness keeps the two minutes it was given.
+        if Demo.still { return }
+        #endif
         let now = Date()
         defer {
             previous = stats
