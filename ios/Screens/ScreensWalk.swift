@@ -40,7 +40,7 @@ final class ScreensWalk: XCTestCase {
             walk.shot("diagnostics")
             walk.scroll()
             walk.shot("diagnostics-2")
-            if walk.open("Report a problem") {
+            if walk.open("Report a problem", below: 2) {
                 walk.shot("report")
                 walk.back()
             }
@@ -122,7 +122,9 @@ final class ScreensWalk: XCTestCase {
             // A screen opened from such a place has a bar with a title, as anywhere.
             if walk.sidebar(shown: true), walk.open("Diagnostics") {
                 walk.shot("sidebar-diagnostics")
-                if walk.open("Report a problem") {
+                walk.scroll()
+                walk.shot("sidebar-diagnostics-2")
+                if walk.open("Report a problem", below: 2) {
                     walk.shot("sidebar-diagnostics-report")
                     walk.back()
                 }
@@ -235,9 +237,17 @@ private final class Walk {
     }
 
     /// Taps the first button, link or cell with this label. True when it was there.
+    ///
+    /// - Parameter below: How many times to move the screen up and look again. A row far
+    ///   down a list is not there to be found until the list has been moved to it, and on
+    ///   a short screen the last row of Diagnostics is two moves down.
     @discardableResult
-    func open(_ label: String) -> Bool {
+    func open(_ label: String, below: Int = 0) -> Bool {
         if tap(label) { return true }
+        for _ in 0..<below {
+            scroll()
+            if tap(label, timeout: 2) { return true }
+        }
         note("nothing to open named \(label)")
         return false
     }
