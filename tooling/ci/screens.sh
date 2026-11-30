@@ -99,9 +99,10 @@ xcrun simctl launch --console-pty "$UDID" "$TOLLGATE_BUNDLE_ID" -demo protected 
 LAUNCH=$!
 sleep 12
 xcrun simctl io "$UDID" screenshot "$OUT/launch.png" > /dev/null 2>&1 || true
-PID="$(sed -n "s/^$TOLLGATE_BUNDLE_ID: \([0-9][0-9]*\).*/\1/p" "$OUT/launch.log" | head -n 1)"
-# (simctl itself does not stay: without a terminal it leaves once the app is started.)
-if [ -z "$PID" ] || ! kill -0 "$PID" 2>/dev/null; then
+# The app's process, looked for by its path: simctl prints the process ID only when it
+# leaves, since what it writes to a file is buffered.
+PID="$(pgrep -n -f "/Tollgate.app/Tollgate" || true)"
+if [ -z "$PID" ]; then
     echo "::error::the app did not stay up for twelve seconds; its console and its crash report follow"
     tail -n 60 "$OUT/launch.log" || true
     kill "$LAUNCH" 2>/dev/null || true
