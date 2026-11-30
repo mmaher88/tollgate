@@ -2,9 +2,21 @@
 
 ## Building
 
-There is no Mac. Swift is compiled only by the `ios` workflow, so to check a change to
-`ios/`, push it to your branch and run that workflow on the branch. The Rust core builds
-and tests on Linux: `cargo test --workspace` in `core/`.
+There is no Mac. Swift is compiled only in CI, so to check a change to `ios/`, push it to
+your branch. The `ios` workflow builds for a device (run it on the branch); the `screens`
+workflow builds for the simulator, runs on a branch by itself whenever `ios/App` changes,
+and is quicker to say that something does not compile. The Rust core builds and tests on
+Linux: `cargo test --workspace` in `core/`.
+
+## Looking at the interface
+
+The `screens` workflow walks through every screen of the app in the simulator, on an iPhone
+and an iPad, light and dark, and stores a picture of each in its `screens` artifact (see
+README, What the app looks like). After a change to the interface, download the artifact
+and look at the pictures before saying how the change looks: nothing else shows it. Read
+`notes.txt` in each folder too; it lists the steps the walk could not do, which is how a
+renamed button or a screen that did not open shows up. A new screen needs a step in
+`ios/Screens/ScreensWalk.swift`.
 
 ## Problem reports from the app
 

@@ -13,10 +13,15 @@ final class ScreensWalk: XCTestCase {
     func testWalk() throws {
         continueAfterFailure = true
         let environment = ProcessInfo.processInfo.environment
-        let directory = URL(fileURLWithPath: environment["SCREENS_DIR"] ?? NSTemporaryDirectory() + "tollgate-screens",
-                            isDirectory: true)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let pad = UIDevice.current.userInterfaceIdiom == .pad
+        // Where screens.sh asked for the pictures. Should the variable not reach the test,
+        // they go to a folder in the home directory of the machine the simulator runs on,
+        // named as screens.sh names its folders, and screens.sh looks there too.
+        let dark = UIScreen.main.traitCollection.userInterfaceStyle == .dark
+        let fallback = (environment["SIMULATOR_HOST_HOME"] ?? NSTemporaryDirectory())
+            + "/tollgate-screens/\(pad ? "ipad" : "iphone")-\(dark ? "dark" : "light")"
+        let directory = URL(fileURLWithPath: environment["SCREENS_DIR"] ?? fallback, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let walk = Walk(directory: directory)
         defer { walk.finish() }
 

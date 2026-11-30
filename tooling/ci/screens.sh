@@ -40,6 +40,11 @@ IFS=$'\t' read -r PAD PAD_NAME < <(pick '^iPad Pro 13-inch' '^iPad Pro 11-inch' 
 echo "iPhone: $PHONE_NAME ($PHONE)"
 echo "iPad:   $PAD_NAME ($PAD)"
 
+# A simulator's first start on a fresh runner takes minutes, an iPad's close to ten. Both
+# start now, so that they are up by the time the build is done.
+xcrun simctl boot "$PHONE" 2>/dev/null || true
+xcrun simctl boot "$PAD" 2>/dev/null || true
+
 # The simulator needs no provisioning profile; the project asks for the ones of a device.
 SIGNING=(CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual PROVISIONING_PROFILE_SPECIFIER= DEVELOPMENT_TEAM=)
 
@@ -56,9 +61,11 @@ if ! grep -q "TEST BUILD SUCCEEDED" "$OUT/build.log"; then
     exit 1
 fi
 
+XCTESTRUN="$(find "$DERIVED/Build/Products" -maxdepth 1 -name '*.xctestrun' | head -n 1)"
+[ -n "$XCTESTRUN" ] || { echo "::error::the build left no .xctestrun file"; exit 1; }
+
 walk() { # walk <udid> <folder> <light|dark>
     local udid="$1" folder="$2" appearance="$3"
-    xcrun simctl boot "$udid" 2>/dev/null || true
     xcrun simctl bootstatus "$udid" -b > /dev/null
     xcrun simctl ui "$udid" appearance "$appearance"
     xcrun simctl status_bar "$udid" override --time "9:41" --batteryState charged --batteryLevel 100 \
@@ -66,11 +73,16 @@ walk() { # walk <udid> <folder> <light|dark>
     mkdir -p "$OUT/raw/$folder"
     # TEST_RUNNER_ variables reach the test without the prefix.
     TEST_RUNNER_SCREENS_DIR="$OUT/raw/$folder" xcodebuild test-without-building \
-        -project "$ROOT/ios/Tollgate.xcodeproj" -scheme TollgateScreens -configuration Debug \
-        -destination "id=$udid" -derivedDataPath "$DERIVED" "${SIGNING[@]}" 2>&1 \
-        | tee "$OUT/test-$folder.log" | grep -E "error|Test Case|\*\*|notes" || true
+        -xctestrun "$XCTESTRUN" -destination "id=$udid" \
+        -resultBundlePath "$OUT/raw/$folder.xcresult" > "$OUT/test-$folder.log" 2>&1 || true
+    grep -E "Test Case|\*\* TEST" "$OUT/test-$folder.log" || true
     mkdir -p "$OUT/$folder"
     shopt -s nullglob
+    # Where the walk puts its pictures when the variable above did not reach it.
+    local found=("$OUT/raw/$folder"/*.png)
+    if [ "${#found[@]}" -eq 0 ] && [ -d "$HOME/tollgate-screens/$folder" ]; then
+        cp "$HOME/tollgate-screens/$folder"/* "$OUT/raw/$folder/"
+    fi
     for png in "$OUT/raw/$folder"/*.png; do
         sips -s format jpeg -s formatOptions 82 -Z 1600 "$png" \
             --out "$OUT/$folder/$(basename "${png%.png}").jpg" > /dev/null
@@ -80,12 +92,10 @@ walk() { # walk <udid> <folder> <light|dark>
     cat "$OUT/$folder/notes.txt" 2>/dev/null || echo "(no notes: the walk did not finish)"
 }
 
-walk "$PHONE" iphone-dark dark
-walk "$PHONE" iphone-light light
-xcrun simctl shutdown "$PHONE" || true
-walk "$PAD" ipad-dark dark
-walk "$PAD" ipad-light light
-xcrun simctl shutdown "$PAD" || true
+# The two devices are walked side by side, each in the dark appearance and then the light.
+(walk "$PHONE" iphone-dark dark; walk "$PHONE" iphone-light light; xcrun simctl shutdown "$PHONE" || true) &
+(walk "$PAD" ipad-dark dark; walk "$PAD" ipad-light light; xcrun simctl shutdown "$PAD" || true) &
+wait
 
 rm -rf "$OUT/raw"
 count="$(find "$OUT" -name '*.jpg' | wc -l | tr -d ' ')"

@@ -1,6 +1,6 @@
 # Tollgate
 
-Tollgate is a personal iOS ad blocker. It runs as an on-device packet tunnel (a Network
+Tollgate is a personal ad blocker for iPhone and iPad. It runs as an on-device packet tunnel (a Network
 Extension "VPN" whose traffic never leaves the phone), blocks ad and tracker domains at the
 DNS layer, and filters HTTPS requests through a local proxy that trusts a user-installed root
 certificate, so full URL rules (EasyList, uBlock Origin and AdGuard syntax) apply to Safari,
@@ -16,8 +16,9 @@ uploaded to TestFlight for the owner's own testers.
 Status: M3. The tunnel runs the Rust core (DNS blocking with DNS over HTTPS, and HTTPS
 filtering through a local proxy once the certificate is trusted). The app downloads,
 caches and compiles the filter lists (daily, in the background), installs the certificate,
-and has an Activity tab with recent blocks and Settings for lists, your own rules, allowed
-sites, never-filtered hosts and learned certificate pins. The core is verified on Linux with
+and has a Home screen that shows what the tunnel is doing, an Activity tab with recent
+blocks, and Settings for lists, your own rules, allowed sites, never-filtered hosts and
+learned certificate pins. The core is verified on Linux with
 `devproxy`; the on-device checks are in [docs/experiments/m2.md](docs/experiments/m2.md) and
 [docs/experiments/m3.md](docs/experiments/m3.md). See the
 [design](docs/superpowers/specs/2026-09-24-tollgate-design.md) and the
@@ -33,8 +34,11 @@ sites, never-filtered hosts and learned certificate pins. The core is verified o
   (Node.js with Playwright) and checks what only a browser can show: that the page's
   Content-Security-Policy lets cosmetic filtering in, that the right elements are hidden
   and that each scriptlet does its work.
-- `ios/`: a thin SwiftUI app and a `NEPacketTunnelProvider` extension. The Xcode project is
-  generated from `ios/project.yml` with XcodeGen; nobody edits a `.xcodeproj`.
+- `ios/`: a SwiftUI app and a `NEPacketTunnelProvider` extension. The Xcode project is
+  generated from `ios/project.yml` with XcodeGen; nobody edits a `.xcodeproj`. The app needs
+  iOS 26, whose Liquid Glass its interface is built on; the tunnel builds for iOS 17.
+- `.github/workflows/screens.yml`: [what the app looks like](#what-the-app-looks-like),
+  without a Mac.
 - `.github/workflows/ios.yml`: on an Apple silicon runner, cross-compiles the Rust core for
   `aarch64-apple-ios`, generates the Swift bindings, generates the project, archives, signs
   and uploads `Tollgate.ipa` as a workflow artifact. Without signing secrets (for example on
@@ -89,12 +93,34 @@ the short commit.
 The first install of a development-signed app asks for Developer Mode on the phone
 (Settings, Privacy & Security, Developer Mode), followed by a reboot.
 
-In the app: tap Turn on (allow the VPN configuration), let the filter lists download, then
-follow the Setup steps to install and trust the certificate before switching on HTTPS
-filtering. `tooling/scripts/logs.sh` streams the app, the tunnel and the Rust core together.
+In the app: tap Turn On (allow the VPN configuration), let the filter lists download, then
+follow the Filtering steps on Home to install and trust the certificate before switching on
+HTTPS filtering. `tooling/scripts/logs.sh` streams the app, the tunnel and the Rust core together.
 
 To try the core on Linux without a phone, run `devproxy` (see
 [docs/experiments/m1-devproxy.md](docs/experiments/m1-devproxy.md)).
+
+## What the app looks like
+
+There is no Mac in this project, and the simulator has no packet tunnel. So the app has a
+demo run, in debug builds for the simulator only: launched with `-demo protected`, `-demo
+off` or `-demo setup`, a stand-in takes the tunnel's place (`ios/App/Demo.swift`). Its status
+changes the way the real one does and it answers the app's commands in the tunnel's own
+formats, with counters that keep climbing, so every screen shows what it would show on a
+phone.
+
+The `screens` workflow builds the Rust core for the simulator, starts such runs on an iPhone
+and an iPad, in the light and the dark appearance, and has a UI test
+(`ios/Screens/ScreensWalk.swift`) walk through every screen and keep a picture of each. The
+pictures are the workflow's `screens` artifact, with the walk's `notes.txt`, which says
+which steps it could not do. It runs on a branch whenever something under `ios/App` changes,
+and by hand:
+
+```bash
+gh workflow run screens.yml --repo mmaher88/tollgate --ref <branch>
+```
+
+A new screen gets a step in the walk, so that it is in the pictures from then on.
 
 ## TestFlight
 
