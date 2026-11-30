@@ -11,6 +11,10 @@ why the layers are computed here and not drawn by hand. To change the icon, chan
 numbers below and run this again, then look at the artifact of the `icon` workflow: it holds
 the icon as Icon Composer renders it, in every appearance.
 
+The app draws the same shields on its Home screen. Their outlines are written from here
+too, as a table of points in ios/App/Design/ShieldOutlines.swift, so that the app computes
+no geometry of its own and the shield in the app is the shield of the icon.
+
 Icon Composer's manifest format is not documented. The keys used here are ones that Icon
 Composer 27.1 reads; refractivity came with iOS 27 and earlier systems ignore it.
 """
@@ -20,11 +24,15 @@ from pathlib import Path
 from shapely.geometry import Polygon
 
 ICON = Path(__file__).resolve().parents[2] / "ios" / "App" / "AppIcon.icon"
+OUTLINES = ICON.parent / "Design" / "ShieldOutlines.swift"
 
 # The shield, on the 1024 point canvas.
 CENTER_X, TOP, WIDTH = 512, 165, 610
 CORNER = 26   # how round its corners and its point are
 BAND = 58     # how much of each shield shows around the next one
+# In the app the inner shields have their corners softened a little: there they carry a
+# thin bright rim, which a corner as sharp as the icon's would turn into a spike.
+APP_CORNERS = (16, 10)   # the middle shield's and the core's
 
 # Glass and light. The shields are white with a breath of the background's colour.
 OUTER_GLASS, MIDDLE_GLASS = "#D9F5F7", "#F0FCFC"
@@ -41,6 +49,9 @@ def cubic(p0, p1, p2, p3, n=48):
     return [((1 - t) ** 3 * p0[0] + 3 * (1 - t) ** 2 * t * p1[0] + 3 * (1 - t) * t * t * p2[0] + t ** 3 * p3[0],
              (1 - t) ** 3 * p0[1] + 3 * (1 - t) ** 2 * t * p1[1] + 3 * (1 - t) * t * t * p2[1] + t ** 3 * p3[1])
             for t in (i / n for i in range(1, n + 1))]
+
+
+HEIGHT_OVER_WIDTH = 1.15
 
 
 def shield():
@@ -104,6 +115,44 @@ def group(name, image, glass=True, translucency=0.0, shadow="neutral", **more):
             "translucency": {"enabled": translucency > 0, "value": translucency}, **more}
 
 
+def softened(shape, radius):
+    """The shape with its outward corners rounded: what is left after taking `radius` off
+    all round, grown again by as much."""
+    return shape.buffer(-radius, quad_segs=24).buffer(radius, quad_segs=24)
+
+
+def swift_outlines(outer):
+    """The Swift table of the shields' outlines, in units of the outer shield's width, from
+    the top left corner of the box the unrounded outline fills."""
+    left = CENTER_X - WIDTH / 2
+    shapes = {
+        "outer": outer,
+        "middle": softened(inset(outer, BAND), APP_CORNERS[0]),
+        "core": softened(inset(outer, 2 * BAND), APP_CORNERS[1]),
+    }
+    lines = [
+        "// Written by tooling/scripts/draw-icon.py. Do not edit: change the numbers there and run",
+        "// it again.",
+        "",
+        "import CoreGraphics",
+        "",
+        "/// The outlines of the icon's three shields, as closed runs of points: x then y, in units",
+        "/// of the outer shield's width, from the top left corner of the box the shield is fitted",
+        f"/// into (1 wide, {HEIGHT_OVER_WIDTH} high). `ShieldShape` draws them.",
+        "enum ShieldOutlines {",
+    ]
+    for name, shape in shapes.items():
+        points = list(shape.simplify(0.05).exterior.coords)[:-1]
+        numbers = [f"{(x - left) / WIDTH:.4f}, {(y - TOP) / WIDTH:.4f}" for x, y in points]
+        lines.append(f"    static let {name}: [CGFloat] = [")
+        lines += ["        " + ", ".join(numbers[i:i + 4]) + "," for i in range(0, len(numbers), 4)]
+        lines.append("    ]")
+        if name != "core":
+            lines.append("")
+    lines.append("}")
+    return "\n".join(lines) + "\n"
+
+
 def main():
     outer = shield()
     layers = {
@@ -131,6 +180,8 @@ def main():
         (assets / name).write_text(text)
     (ICON / "icon.json").write_text(json.dumps(manifest, indent=2) + "\n")
     print(f"wrote {ICON}")
+    OUTLINES.write_text(swift_outlines(outer))
+    print(f"wrote {OUTLINES}")
 
 
 if __name__ == "__main__":

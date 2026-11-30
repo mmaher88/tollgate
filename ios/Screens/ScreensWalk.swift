@@ -28,6 +28,10 @@ final class ScreensWalk: XCTestCase {
         // Everything set up, protection on.
         walk.launch("protected")
         walk.shot("home")
+        guard walk.answers() else {
+            walk.note("the app shows nothing that can be found: it crashed or it is stuck, and the walk ends here")
+            return
+        }
         walk.scroll()
         walk.shot("home-2")
         walk.scroll()
@@ -131,6 +135,11 @@ private final class Walk {
         app.launch()
         if !app.wait(for: .runningForeground, timeout: 30) { note("\(scenario): the app did not come to the foreground") }
         pause(1.5)
+    }
+
+    /// Whether the app answers at all: anything of its interface can be found.
+    func answers() -> Bool {
+        app.buttons.firstMatch.waitForExistence(timeout: 20)
     }
 
     func shot(_ name: String, after delay: TimeInterval = 0.7) {

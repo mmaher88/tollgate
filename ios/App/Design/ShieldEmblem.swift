@@ -23,8 +23,6 @@ struct ShieldEmblem: View {
     @State private var touches = 0
 
     private var height: CGFloat { width * ShieldShape.aspect }
-    /// How much of each shield shows around the next one, as in the icon.
-    private var band: CGFloat { width * 58 / 610 }
 
     var body: some View {
         ZStack {
@@ -81,27 +79,27 @@ struct ShieldEmblem: View {
     }
 
     private var middle: some View {
-        let shape = ShieldShape(inset: band)
+        let shape = ShieldShape(layer: .middle)
         return shape
             .fill(LinearGradient(colors: [.white.opacity(0.36), .white.opacity(0.14)],
                                  startPoint: .top, endPoint: .bottom))
             .overlay {
-                shape.strokeBorder(LinearGradient(colors: [.white.opacity(0.75), .white.opacity(0.06)],
-                                                  startPoint: .topLeading, endPoint: .bottomTrailing),
-                                   lineWidth: 1)
+                shape.stroke(LinearGradient(colors: [.white.opacity(0.75), .white.opacity(0.06)],
+                                            startPoint: .topLeading, endPoint: .bottomTrailing),
+                             lineWidth: 1)
             }
             .shadow(color: .black.opacity(0.2), radius: width * 0.03, y: width * 0.015)
     }
 
     private var core: some View {
-        let shape = ShieldShape(inset: band * 2)
+        let shape = ShieldShape(layer: .core)
         let lit: Double = state == .on ? 1 : state == .working ? 0.3 : 0
         return ZStack {
             shape.fill(.white.opacity(0.14))
             shape
                 .fill(LinearGradient(colors: [.white, Palette.mintPale], startPoint: .top, endPoint: .bottom))
                 .opacity(lit)
-            shape.strokeBorder(.white.opacity(0.3 + 0.6 * lit), lineWidth: 1)
+            shape.stroke(.white.opacity(0.3 + 0.6 * lit), lineWidth: 1)
         }
         .shadow(color: Palette.mint.opacity(0.8 * lit), radius: width * 0.09)
         .shadow(color: .black.opacity(0.16), radius: width * 0.02, y: width * 0.01)
@@ -114,8 +112,8 @@ struct ShieldEmblem: View {
             let turn = motionAllowed ? timeline.date.timeIntervalSinceReferenceDate * 0.6 : 0.2
             let start = turn - turn.rounded(.down)
             let end = start + 0.24
-            let shape = ShieldShape(inset: band * 2)
-            let style = StrokeStyle(lineWidth: max(2, width * 0.018), lineCap: .round)
+            let shape = ShieldShape(layer: .core)
+            let style = StrokeStyle(lineWidth: max(2, width * 0.018), lineCap: .round, lineJoin: .round)
             ZStack {
                 shape.trim(from: start, to: min(end, 1)).stroke(Palette.mintPale, style: style)
                 // The stretch that has passed the end of the outline goes on from its start.
@@ -191,7 +189,7 @@ struct ShieldMark: View {
         ZStack {
             ShieldShape()
                 .fill(state == .off ? AnyShapeStyle(.secondary) : AnyShapeStyle(Palette.aqua.gradient))
-            ShieldShape(inset: size * 0.17)
+            ShieldShape(layer: .core)
                 .fill(.white.opacity(state == .on ? 0.95 : 0.35))
         }
         .frame(width: size, height: size * ShieldShape.aspect)

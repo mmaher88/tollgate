@@ -73,22 +73,53 @@ xcrun simctl status_bar "$UDID" override --time "9:41" --batteryState charged --
     --wifiBars 3 --cellularBars 4 2>/dev/null || true
 echo "the simulator is up at $(date -u +%T)"
 
-# The app is started once on its own first, with what it writes to its console kept: a
-# crash at launch says why there, and a walk of an app that will not start says nothing.
+# The app is started once on its own first: a walk of an app that crashes at launch, or
+# that never gets round to drawing, takes a quarter of an hour to say nothing. What the app
+# writes to its console is kept, and after twelve seconds a picture of the screen and a
+# sample of what its threads are doing. A main thread that is not waiting for events by
+# then is stuck, and the sample says where.
 APP="$(find "$DERIVED/Build/Products" -maxdepth 2 -name Tollgate.app | head -n 1)"
 xcrun simctl install "$UDID" "$APP"
 xcrun simctl launch --console-pty "$UDID" "$TOLLGATE_BUNDLE_ID" -demo protected -demoStill YES \
     > "$OUT/launch.log" 2>&1 &
 LAUNCH=$!
-sleep 20
-if kill -0 "$LAUNCH" 2>/dev/null; then
-    echo "the app is still running twenty seconds after its launch"
-    xcrun simctl terminate "$UDID" "$TOLLGATE_BUNDLE_ID" || true
-else
-    echo "::error::the app did not stay up for twenty seconds; its console and crash report follow"
+sleep 12
+xcrun simctl io "$UDID" screenshot "$OUT/launch.png" > /dev/null 2>&1 || true
+PID="$(sed -n "s/^$TOLLGATE_BUNDLE_ID: \([0-9][0-9]*\).*/\1/p" "$OUT/launch.log" | head -n 1)"
+if ! kill -0 "$LAUNCH" 2>/dev/null || [ -z "$PID" ] || ! kill -0 "$PID" 2>/dev/null; then
+    echo "::error::the app did not stay up for twelve seconds; its console follows, and its crash report at the end"
     tail -n 60 "$OUT/launch.log" || true
+    STUCK=crashed
+else
+    sample "$PID" 3 -file "$OUT/sample.txt" > /dev/null 2>&1 || true
+    STUCK="$(python3 - "$OUT/sample.txt" <<'EOF'
+import re, sys
+try:
+    text = open(sys.argv[1], errors="replace").read()
+except OSError:
+    print("unknown"); sys.exit()
+# The main thread's part of the call graph: from its heading to the next thread's.
+match = re.search(r"^\s*(\d+) Thread_\w+[^\n]*com\.apple\.main-thread[^\n]*\n(.*?)(?=^\s*\d+ Thread_|\Z)", text, re.S | re.M)
+if not match:
+    print("unknown"); sys.exit()
+total = int(match.group(1))
+waiting = max([int(n) for n in re.findall(r"(\d+) mach_msg2?_trap", match.group(2))] or [0])
+print("no" if total and waiting >= total * 0.7 else "yes")
+EOF
+)"
+    xcrun simctl terminate "$UDID" "$TOLLGATE_BUNDLE_ID" || true
 fi
-wait "$LAUNCH" 2>/dev/null || true
+kill "$LAUNCH" 2>/dev/null || true
+echo "launched alone: stuck=$STUCK"
+if [ "$STUCK" = yes ]; then
+    echo "::error::the app's main thread is busy a quarter of a minute after launch; what it is doing:"
+    awk '/com.apple.main-thread/ {show=1} show {print} /^ *[0-9]+ Thread_/ && !/main-thread/ {if (show) exit}' \
+        "$OUT/sample.txt" | cut -c1-240 | head -n 140
+    sips -s format jpeg -s formatOptions 80 -Z 1600 "$OUT/launch.png" --out "$OUT/launch.jpg" > /dev/null 2>&1 || true
+    rm -f "$OUT/launch.png"
+    exit 1
+fi
+rm -f "$OUT/launch.png"
 
 walk() { # walk <light|dark>
     local appearance="$1" folder="$DEVICE-$1"
