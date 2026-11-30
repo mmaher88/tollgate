@@ -170,10 +170,24 @@ private final class Walk {
         count += 1
         let file = directory.appendingPathComponent(String(format: "%02d-%@.png", count, name))
         do {
-            try XCUIScreen.main.screenshot().pngRepresentation.write(to: file)
+            try upright(XCUIScreen.main.screenshot().image).write(to: file)
         } catch {
             note("\(name): \(error.localizedDescription)")
         }
+    }
+
+    /// The picture as a PNG whose pixels are the right way up. A screenshot of a device on
+    /// its side is the screen as it is built, upright, with a note that it is to be shown
+    /// turned; not everything that shows a picture reads the note.
+    private func upright(_ image: UIImage) throws -> Data {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = image.scale
+        format.opaque = true
+        let drawn = UIGraphicsImageRenderer(size: image.size, format: format).image { _ in
+            image.draw(at: .zero)
+        }
+        guard let data = drawn.pngData() else { throw CocoaError(.fileWriteUnknown) }
+        return data
     }
 
     /// Selects a tab by its title, in the tab bar or, where there is one, the sidebar.
@@ -204,16 +218,16 @@ private final class Walk {
     /// that way already. True when the sidebar is now as asked.
     @discardableResult
     func sidebar(shown: Bool) -> Bool {
-        let wanted = shown ? "Show Sidebar" : "Hide Sidebar"
-        let opposite = shown ? "Hide Sidebar" : "Show Sidebar"
-        if tap(wanted, timeout: 2) {
+        // The button in the tab bar opens the sidebar, the one in the sidebar closes it.
+        // The first of them does not say which way it is, so the walk has to know.
+        let names = shown ? ["ToggleSideBar", "Show Sidebar"] : ["Hide Sidebar", "ToggleSideBar"]
+        for name in names where tap(name, timeout: 2) {
             pause(1)
             return true
         }
-        if app.buttons[opposite].firstMatch.exists { return true }
         // Under a name the walk does not know: say what the buttons here are called.
-        let names = app.buttons.allElementsBoundByIndex.prefix(40).map { "\($0.label) [\($0.identifier)]" }
-        note("no button named \(wanted) among: \(names.joined(separator: ", "))")
+        let found = app.buttons.allElementsBoundByIndex.prefix(30).map { "\($0.label) [\($0.identifier)]" }
+        note("no button to \(shown ? "show" : "hide") the sidebar among: \(found.joined(separator: ", "))")
         return false
     }
 

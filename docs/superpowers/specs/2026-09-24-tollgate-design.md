@@ -1610,8 +1610,16 @@ App section above, it wins.
 - **iPad.** The app is for both device families. The tabs are a `TabView` in the
   sidebar-adaptable style: a bar at the bottom of an iPhone, a bar at the top of an iPad
   that turns into a sidebar. The sidebar also lists the places inside Settings (filter
-  lists, my rules, allowed sites, never filtered, learned pins, diagnostics, report), each
-  as a tab hidden from the tab bar. Home arranges itself by the width it gets: under 700
+  lists, my rules, allowed sites, never filtered, learned pins, diagnostics, report), in
+  three sections. The sections are hidden from the bar at the top, which a tab view only
+  honours when it is customizable; so it is, and the owner can drag a place from the
+  sidebar into the bar and reorder the sections (kept in the app's defaults under
+  `tabs.customization`). The three tabs themselves cannot be moved or removed. A list
+  or a form keeps its rows in a column of 720 points in the middle of a wide window,
+  under a small title; the list itself stays as wide as the window. Activity in a
+  window of 900 points or more has two panes: the chart and the most blocked hosts stay
+  in sight on the left while the blocks scroll on the right. Home arranges itself by the
+  width it gets: under 700
   points one column; from 700 the shield beside its words; from 1,000 the shield in a
   column of its own that stays put while the tiles scroll. The tiles stand four to a row
   where a row has 760 points, and two to a row otherwise. The width is measured on a

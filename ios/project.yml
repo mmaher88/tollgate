@@ -42,7 +42,10 @@ targets:
         # as "Missing Compliance" for the question to be answered in App Store Connect.
         ITSAppUsesNonExemptEncryption: false
         TollgateBuildCommit: $(TOLLGATE_BUILD_COMMIT)
-        UILaunchScreen: {}
+        # The aurora's colour (App/Assets.xcassets), so that the app does not open on a
+        # white screen before Home's first frame.
+        UILaunchScreen:
+          UIColorName: LaunchBackground
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
         UISupportedInterfaceOrientations:

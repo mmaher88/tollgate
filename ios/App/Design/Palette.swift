@@ -27,6 +27,15 @@ enum Palette {
             : UIColor(red: 0.02, green: 0.47, blue: 0.56, alpha: 1)
     })
 
+    /// The tint of the frame of the app where it has a sidebar: the sidebar fills the row
+    /// of the place that is showing with it and writes on that in white, which `accent`,
+    /// in the dark appearance, is too light for.
+    static let chrome = Color(UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(red: 0.055, green: 0.60, blue: 0.62, alpha: 1)
+            : UIColor(red: 0.02, green: 0.47, blue: 0.56, alpha: 1)
+    })
+
     /// What lists and forms stand on: the system's grouped background with a breath of the
     /// icon's teal.
     static let canvas = Color(UIColor { traits in

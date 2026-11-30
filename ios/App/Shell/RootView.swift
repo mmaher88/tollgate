@@ -19,17 +19,17 @@ struct RootView: View {
         TabView(selection: $router.tab) {
             // The three tabs stay where they are; the rest can be arranged.
             Tab("Home", systemImage: "shield.lefthalf.filled", value: AppRouter.Tab.home) {
-                HomeView()
+                HomeView().tint(Palette.accent)
             }
             .customizationID("home")
             .customizationBehavior(.disabled, for: .sidebar, .tabBar)
             Tab("Activity", systemImage: "list.bullet.rectangle", value: AppRouter.Tab.activity) {
-                BlockLogView()
+                BlockLogView().tint(Palette.accent)
             }
             .customizationID("activity")
             .customizationBehavior(.disabled, for: .sidebar, .tabBar)
             Tab("Settings", systemImage: "gearshape", value: AppRouter.Tab.settings) {
-                SettingsView()
+                SettingsView().tint(Palette.accent)
             }
             .customizationID("settings")
             .customizationBehavior(.disabled, for: .sidebar, .tabBar)
@@ -39,11 +39,11 @@ struct RootView: View {
             // for a sidebar has none, and reaches these places through Settings.
             TabSection("Blocking") {
                 Tab("Filter Lists", systemImage: "checklist", value: AppRouter.Tab.filterLists) {
-                    NavigationStack { FilterListsView() }
+                    NavigationStack { FilterListsView() }.tint(Palette.accent)
                 }
                 .customizationID("filterLists")
                 Tab("My Rules", systemImage: "pencil.and.list.clipboard", value: AppRouter.Tab.myRules) {
-                    NavigationStack { MyRulesView() }
+                    NavigationStack { MyRulesView() }.tint(Palette.accent)
                 }
                 .customizationID("myRules")
             }
@@ -53,15 +53,15 @@ struct RootView: View {
 
             TabSection("Exceptions") {
                 Tab("Allowed Sites", systemImage: "checkmark.shield", value: AppRouter.Tab.allowedSites) {
-                    NavigationStack { HostListEditor.allowedSites }
+                    NavigationStack { HostListEditor.allowedSites }.tint(Palette.accent)
                 }
                 .customizationID("allowedSites")
                 Tab("Never Filtered", systemImage: "lock.open", value: AppRouter.Tab.neverFiltered) {
-                    NavigationStack { HostListEditor.neverFiltered }
+                    NavigationStack { HostListEditor.neverFiltered }.tint(Palette.accent)
                 }
                 .customizationID("neverFiltered")
                 Tab("Learned Pins", systemImage: "pin", value: AppRouter.Tab.learnedPins) {
-                    NavigationStack { PinsView() }
+                    NavigationStack { PinsView() }.tint(Palette.accent)
                 }
                 .customizationID("learnedPins")
             }
@@ -71,11 +71,11 @@ struct RootView: View {
 
             TabSection("Support") {
                 Tab("Diagnostics", systemImage: "waveform.path.ecg", value: AppRouter.Tab.diagnostics) {
-                    NavigationStack { DiagnosticsView() }
+                    NavigationStack { DiagnosticsView() }.tint(Palette.accent)
                 }
                 .customizationID("diagnostics")
                 Tab("Report a Problem", systemImage: "exclamationmark.bubble", value: AppRouter.Tab.report) {
-                    NavigationStack { ReportView() }
+                    NavigationStack { ReportView() }.tint(Palette.accent)
                 }
                 .customizationID("report")
             }
@@ -87,7 +87,8 @@ struct RootView: View {
         .tabViewCustomization($customization)
         .tabBarMinimizeBehavior(.onScrollDown)
         .protectionAccessory(shown: router.tab != .home)
-        .tint(Palette.accent)
+        // The frame's own tint; every tab's screens have the app's (see `Palette.chrome`).
+        .tint(sizeClass == .regular ? Palette.chrome : Palette.accent)
         .environment(router)
         // A place that only the sidebar lists has no tab to stand on once the window is
         // too narrow for a sidebar; Settings leads to all of them.

@@ -10,13 +10,20 @@ Linux: `cargo test --workspace` in `core/`.
 
 ## Looking at the interface
 
-The `screens` workflow walks through every screen of the app in the simulator, on an iPhone
-and an iPad, light and dark, and stores a picture of each in its `screens-iphone` and
-`screens-ipad` artifacts (see README, What the app looks like). After a change to the
-interface, download the artifacts and look at the pictures before saying how the change looks: nothing else shows it. Read
-`notes.txt` in each folder too; it lists the steps the walk could not do, which is how a
-renamed button or a screen that did not open shows up. A new screen needs a step in
-`ios/Screens/ScreensWalk.swift`.
+The `screens` workflow walks through every screen of the app in the simulator, light and
+dark, on an iPhone and a 13-inch iPad, and stores a picture of each in its
+`screens-iphone` and `screens-ipad` artifacts (see README, What the app looks like). After
+a change to the interface, download the artifacts and look at the pictures before saying
+how the change looks: nothing else shows it. Read `notes.txt` in each folder too; it lists
+the steps the walk could not do, which is how a renamed button or a screen that did not
+open shows up. A new screen needs a step in `ios/Screens/ScreensWalk.swift`.
+
+Home and Activity arrange themselves by the width they get, and an 11-inch iPad and the
+iPhone that folds get arrangements the other two do not. After a change to either screen,
+run the workflow by hand with `devices` set to `ipad11 and duo` once the run of the push
+has finished (a second run on a branch cancels the first), and look at `screens-ipad11`
+and `screens-duo` as well. No more than two devices are walked at a time: the runners
+share a machine, and four simulators starting at once made the app too slow to walk.
 
 When the app does not get as far as drawing, the workflow stops before the walk and its
 log has a sample of the app's main thread and what the app wrote to its console (also

@@ -109,15 +109,18 @@ changes the way the real one does and it answers the app's commands in the tunne
 formats, with counters that keep climbing, so every screen shows what it would show on a
 phone.
 
-The `screens` workflow builds the Rust core for the simulator, starts such runs on an iPhone
-and an iPad, in the light and the dark appearance, and has a UI test
-(`ios/Screens/ScreensWalk.swift`) walk through every screen and keep a picture of each. The
-pictures are the workflow's `screens-iphone` and `screens-ipad` artifacts, each with the
-walk's `notes.txt`, which says which steps it could not do. It runs on a branch whenever something under `ios/App` changes,
-and by hand:
+The `screens` workflow builds the Rust core for the simulator, starts such runs in the
+light and the dark appearance, and has a UI test (`ios/Screens/ScreensWalk.swift`) walk
+through every screen and keep a picture of each. Every device is a job with an artifact
+of its own: an iPhone (`screens-iphone`) and a 13-inch iPad (`screens-ipad`) on every run,
+and when asked an 11-inch iPad (`screens-ipad11`), on which Home and Activity arrange
+themselves differently, and the iPhone that folds (`screens-duo`). Each artifact has the
+walk's `notes.txt`, which says which steps it could not do. The workflow runs on a branch
+whenever something under `ios/App` changes, and by hand:
 
 ```bash
 gh workflow run screens.yml --repo mmaher88/tollgate --ref <branch>
+gh workflow run screens.yml --repo mmaher88/tollgate --ref <branch> -f devices="ipad11 and duo"
 ```
 
 A new screen gets a step in the walk, so that it is in the pictures from then on.

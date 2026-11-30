@@ -94,48 +94,65 @@ crashes() {
 
 # The app is started once on its own first: a walk of an app that crashes at launch, or
 # that never gets round to drawing, takes a quarter of an hour to say nothing. What the app
-# writes to its console is kept, and after twelve seconds a picture of the screen and a
-# sample of what its threads are doing. A main thread that is not waiting for events by
-# then is stuck, and the sample says where.
+# writes to its console is kept, with a picture of the screen and a sample of what its
+# threads are doing. A main thread that is not waiting for events is looked at again, for
+# a minute and a half: a runner that has just started a simulator is slow, and slower when
+# other jobs share its machine, and slow is not stuck. One that is still busy then is
+# stuck, and the sample says where.
 APP="$(find "$DERIVED/Build/Products" -maxdepth 2 -name Tollgate.app | head -n 1)"
 xcrun simctl install "$UDID" "$APP"
 xcrun simctl launch --console-pty "$UDID" "$TOLLGATE_BUNDLE_ID" -demo protected -demoStill YES \
     > "$OUT/launch.log" 2>&1 &
 LAUNCH=$!
-sleep 12
-xcrun simctl io "$UDID" screenshot "$OUT/launch.png" > /dev/null 2>&1 || true
 # The app's process, looked for by its path: simctl prints the process ID only when it
 # leaves, since what it writes to a file is buffered.
-PID="$(pgrep -n -f "/Tollgate.app/Tollgate" || true)"
-if [ -z "$PID" ]; then
-    echo "::error::the app did not stay up for twelve seconds; its console and its crash report follow"
+app_pid() { pgrep -n -f "/Tollgate.app/Tollgate" || true; }
+PID=""
+for _ in $(seq 1 60); do
+    PID="$(app_pid)"
+    [ -n "$PID" ] && break
+    sleep 2
+done
+STATE=gone
+if [ -n "$PID" ]; then
+    sleep 12
+    for _ in 1 2 3 4 5 6 7 8; do
+        if [ -z "$(app_pid)" ]; then
+            STATE=gone
+            break
+        fi
+        xcrun simctl io "$UDID" screenshot "$OUT/launch.png" > /dev/null 2>&1 || true
+        # From sample, or from the debugger where sample may not look into the process.
+        sudo rm -f "$OUT/sample.txt"
+        sudo sample "$PID" 3 -file "$OUT/sample.txt" > "$OUT/sample.log" 2>&1 || true
+        if [ ! -s "$OUT/sample.txt" ]; then
+            cat "$OUT/sample.log" || true
+            lldb --batch -p "$PID" -o "thread backtrace all" -o detach > "$OUT/sample.txt" 2>&1 || true
+        fi
+        rm -f "$OUT/sample.log"
+        STATE="$("$ROOT/tooling/ci/main-thread.py" "$OUT/sample.txt")"
+        [ "$STATE" = busy ] || break
+        sleep 8
+    done
+fi
+xcrun simctl terminate "$UDID" "$TOLLGATE_BUNDLE_ID" > /dev/null 2>&1 || true
+kill "$LAUNCH" 2>/dev/null || true
+wait "$LAUNCH" 2>/dev/null || true
+if [ "$STATE" = gone ]; then
+    echo "::error::the app did not start, or did not stay up; its console and its crash report follow"
     tail -n 60 "$OUT/launch.log" || true
-    kill "$LAUNCH" 2>/dev/null || true
     sleep 15 # the crash report takes a moment to be written
     crashes
     exit 1
-else
-    # What the app's threads are doing, from sample, or from the debugger where sample
-    # may not look into the process.
-    sudo sample "$PID" 3 -file "$OUT/sample.txt" > "$OUT/sample.log" 2>&1 || true
-    if [ ! -s "$OUT/sample.txt" ]; then
-        cat "$OUT/sample.log" || true
-        lldb --batch -p "$PID" -o "thread backtrace all" -o detach > "$OUT/sample.txt" 2>&1 || true
-    fi
-    rm -f "$OUT/sample.log"
-    STATE="$("$ROOT/tooling/ci/main-thread.py" "$OUT/sample.txt")"
-    xcrun simctl terminate "$UDID" "$TOLLGATE_BUNDLE_ID" || true
 fi
-kill "$LAUNCH" 2>/dev/null || true
 echo "launched alone: the main thread is $STATE"
 if [ "$STATE" = busy ]; then
-    echo "::error::the app's main thread is busy a quarter of a minute after launch; what it is doing:"
+    echo "::error::the app's main thread is still busy two minutes after launch; what it is doing:"
     "$ROOT/tooling/ci/main-thread.py" --show "$OUT/sample.txt"
     sips -s format jpeg -s formatOptions 80 -Z 1600 "$OUT/launch.png" --out "$OUT/launch.jpg" > /dev/null 2>&1 || true
     rm -f "$OUT/launch.png"
-    # What the app wrote to its console, once simctl has let go of it. Kept short: an app
-    # going round in circles says the same thing many thousand times.
-    wait "$LAUNCH" 2>/dev/null || true
+    # What the app wrote to its console. Kept short: an app going round in circles says
+    # the same thing many thousand times.
     echo "== what the app said meanwhile, from the start"
     head -c 400000 "$OUT/launch.log" > "$OUT/launch.txt" && mv "$OUT/launch.txt" "$OUT/launch.log"
     head -n 150 "$OUT/launch.log" || true
@@ -163,10 +180,6 @@ walk() { # walk <light|dark>
     for png in "$OUT/raw/$folder"/*.png; do
         sips -s format jpeg -s formatOptions 82 -Z 1600 "$png" \
             --out "$OUT/$folder/$(basename "${png%.png}").jpg" > /dev/null
-    done
-    # A picture of a device on its side comes as the screen is built, upright: turned here.
-    for jpg in "$OUT/$folder"/*landscape*.jpg; do
-        sips -r 270 "$jpg" > /dev/null
     done
     [ -f "$OUT/raw/$folder/notes.txt" ] && cp "$OUT/raw/$folder/notes.txt" "$OUT/$folder/notes.txt"
     echo "== $folder: $(ls "$OUT/$folder" | wc -l | tr -d ' ') files at $(date -u +%T)"

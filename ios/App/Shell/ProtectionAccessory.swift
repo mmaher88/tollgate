@@ -72,12 +72,15 @@ struct ProtectionAccessory: View {
             PulseMeter(samples: pulse.samples, slots: 16, onAurora: false)
                 .frame(width: 62, height: 20)
         } else {
-            Button("Turn On") {
+            Button {
                 Task { await tunnel.start() }
+            } label: {
+                Text("Turn On").foregroundStyle(Palette.deepTeal)
             }
             .buttonStyle(.borderedProminent)
             .buttonBorderShape(.capsule)
             .controlSize(.small)
+            .tint(Palette.mint)
             .disabled(tunnel.busy)
         }
     }
