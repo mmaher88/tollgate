@@ -6,9 +6,24 @@ import SwiftUI
 final class AppModel {
     static let shared = AppModel()
 
-    let tunnel = TunnelController()
+    let tunnel: TunnelController
     let lists = ListUpdater()
-    let certificate = CertificateManager()
+    let certificate: CertificateManager
+    /// HTTPS filtering as the owner set it, kept in step with the certificate's trust.
+    let filtering: FilteringModel
+    /// What was blocked in the last moments, for the meters on Home and above the tab bar.
+    let pulse = BlockPulse()
+
+    private init() {
+        let tunnel = TunnelController()
+        let certificate = CertificateManager()
+        self.tunnel = tunnel
+        self.certificate = certificate
+        filtering = FilteringModel(tunnel: tunnel, certificate: certificate)
+        #if DEBUG
+        if let scenario = Demo.scenario { tunnel.runDemo(DemoTunnel(scenario)) }
+        #endif
+    }
 
     /// The refresh in flight, shared by every caller.
     private var refreshTask: Task<Bool, Never>?
@@ -22,6 +37,9 @@ final class AppModel {
     /// about to run out of time.
     @discardableResult
     func startRefreshIfNeeded(deadline: Date? = nil) -> Task<Bool, Never>? {
+        #if DEBUG
+        if Demo.isOn { return nil } // a demo run updates only when asked to
+        #endif
         if let refreshTask { return refreshTask }
         guard lists.needsWork, !lists.isBusy else { return nil }
         let task = Task { @MainActor in
@@ -68,7 +86,20 @@ enum ListRefresh {
 struct TollgateApp: App {
     @Environment(\.scenePhase) private var scenePhase
 
+    /// Whether this run asked for nothing to move on its own (a demo run does, for the
+    /// pictures the `screens` workflow takes).
+    private static var still: Bool {
+        #if DEBUG
+        return Demo.still
+        #else
+        return false
+        #endif
+    }
+
     init() {
+        #if DEBUG
+        Demo.prepare()
+        #endif
         setLogger(logger: OSLogCoreLogger(subsystem: "dev.tollgate.core"), maxLevel: .info)
         // Says in the log file, which a problem report sends, where a run of the app begins.
         let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?"
@@ -83,6 +114,12 @@ struct TollgateApp: App {
                 .environmentObject(AppModel.shared.tunnel)
                 .environmentObject(AppModel.shared.lists)
                 .environmentObject(AppModel.shared.certificate)
+                .environment(AppModel.shared.filtering)
+                .environment(AppModel.shared.pulse)
+                .environment(\.stillness, Self.still)
+        }
+        .commands {
+            ProtectionCommands(tunnel: AppModel.shared.tunnel, lists: AppModel.shared.lists)
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .background { ListRefresh.schedule(at: AppModel.shared.lists.nextRefreshDate) }
@@ -94,19 +131,6 @@ struct TollgateApp: App {
             // After the run, so a failed or partial one is retried with the short backoff.
             let next = await MainActor.run { AppModel.shared.lists.nextRefreshDate }
             ListRefresh.schedule(at: next)
-        }
-    }
-}
-
-struct RootView: View {
-    var body: some View {
-        TabView {
-            ContentView()
-                .tabItem { Label("Home", systemImage: "shield.lefthalf.filled") }
-            BlockLogView()
-                .tabItem { Label("Activity", systemImage: "list.bullet.rectangle") }
-            SettingsView()
-                .tabItem { Label("Settings", systemImage: "gearshape") }
         }
     }
 }

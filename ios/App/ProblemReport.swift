@@ -69,13 +69,19 @@ struct ProblemReport {
         if let started = tunnel.stats?.tunnelStartedAt ?? TunnelHeartbeat.read()?.startedAt {
             rows.append(("Tunnel started", started.ISO8601Format()))
         }
-        if let stats = tunnel.stats {
+        // The counters of the tunnel process that is running, since it started: what a
+        // count of failures or resets is read against. The totals, which go on from one
+        // start to the next, have a row of their own.
+        if let stats = tunnel.sessionStats {
             rows.append(("DNS", "\(stats.dnsQueries) queries, \(stats.dnsBlocked) blocked, \(stats.dnsFailed) failed, \(stats.packetsDropped) packets dropped"))
             rows.append(("Requests", "\(stats.httpRequests) seen, \(stats.httpBlocked) blocked, \(stats.cosmeticPages) pages filtered"))
             rows.append(("Connections", "\(stats.connectionsIntercepted) filtered, \(stats.connectionsPassthrough) passed through"))
             rows.append(("Certificate refusals", "\(stats.tlsClientRejections) rejected, \(stats.tlsSilentRefusals) silent, \(stats.tlsAbandonedAfterHandshake) abandoned"))
             rows.append(("Tunnel work", "\(stats.cpuTimeText) of processor time, \(TunnelStats.dataText(stats.bytesIntercepted)) filtered, \(TunnelStats.dataText(stats.bytesPassthrough)) passed through, \(stats.connectionResets) connection resets"))
             rows.append(("Tunnel memory available", ByteCountFormatter.string(fromByteCount: Int64(stats.availableMemoryBytes), countStyle: .memory)))
+        }
+        if let total = tunnel.stats, let since = total.countingSince {
+            rows.append(("Totals", "\(total.dnsBlocked) domains and \(total.httpBlocked) requests blocked since \(since.ISO8601Format())"))
         }
         report.body += "\n\n| | |\n| --- | --- |\n"
         for (name, value) in rows {

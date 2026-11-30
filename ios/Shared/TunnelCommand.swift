@@ -5,8 +5,10 @@ import Foundation
 enum TunnelCommand: String {
     /// Tunnel replies with "pong <core version>".
     case ping
-    /// Tunnel replies with a JSON-encoded `TunnelStats`.
+    /// Tunnel replies with a JSON-encoded `TunnelStatsReply`.
     case stats
+    /// Tunnel sets its counters to zero and begins counting anew; replies "ok".
+    case resetStats = "reset-stats"
     /// Tunnel reloads engine.dat and domains.bin after the app recompiled the lists; replies
     /// "ok" or the error text.
     case reloadLists = "reload-lists"

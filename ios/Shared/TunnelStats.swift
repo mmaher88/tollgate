@@ -3,6 +3,10 @@ import Foundation
 /// Counters the tunnel reports to the app. Mirrors the Rust core's `Stats` record plus a
 /// few tunnel-side values; sent as JSON because the app and the extension are separate
 /// processes.
+///
+/// The tunnel answers with two of these (`TunnelStatsReply`): what was counted since
+/// counting began, which the core keeps in a file from one tunnel process to the next,
+/// and what the process that answered counted itself.
 struct TunnelStats: Codable, Equatable {
     var dnsQueries: UInt64 = 0
     var dnsBlocked: UInt64 = 0
@@ -36,6 +40,10 @@ struct TunnelStats: Codable, Equatable {
     /// always comes from the process that is running, so a restart the app did not see
     /// (a jetsam kill and an on-demand restart while the app was suspended) still shows.
     var tunnelStartedAt: Date?
+    /// When counting began: when the tunnel first ran, or when the counters were last
+    /// reset. Usually long before `tunnelStartedAt`. Nil from a tunnel that has no engine
+    /// yet, and from the tunnel of a build that did not keep its counters.
+    var countingSince: Date?
 
     /// The processor time as "1h 02m 03s", "4m 05s" or "12s".
     var cpuTimeText: String {
@@ -50,4 +58,21 @@ struct TunnelStats: Codable, Equatable {
     static func dataText(_ bytes: UInt64) -> String {
         ByteCountFormatter.string(fromByteCount: Int64(clamping: bytes), countStyle: .file)
     }
+}
+
+/// What the tunnel answers to `TunnelCommand.stats`.
+struct TunnelStatsReply: Codable {
+    /// Everything counted since counting began (`TunnelStats.countingSince`). These go on
+    /// when protection is turned off and on, when the app is updated and when iOS
+    /// restarts the tunnel: Home shows them.
+    var total: TunnelStats
+    /// The same counters for the tunnel process that answered alone, since it started
+    /// (`TunnelStats.tunnelStartedAt`): what Diagnostics and a problem report show, where
+    /// a count is read against how long that tunnel has been running.
+    var session: TunnelStats
+
+    /// The file the core keeps the counters in, in `AppGroup.coreDirectory`. The core
+    /// reads and writes it; the app only removes it, to reset the counters while no
+    /// tunnel runs.
+    static let fileName = "counters.json"
 }

@@ -17,11 +17,21 @@ struct SettingsView: View {
                     NavigationLink {
                         FilterListsView()
                     } label: {
-                        LabeledContent("Filter lists", value: "\(enabledLists) enabled")
+                        LabeledContent {
+                            Text("\(enabledLists) enabled")
+                        } label: {
+                            SettingsLabel(title: "Filter lists", systemImage: "checklist", color: .teal)
+                        }
                     }
-                    NavigationLink("My rules") { MyRulesView() }
-                    Toggle("Hide page elements", isOn: $cosmeticFiltering)
-                        .onChange(of: cosmeticFiltering) { _, enabled in applyCosmeticFiltering(enabled) }
+                    NavigationLink {
+                        MyRulesView()
+                    } label: {
+                        SettingsLabel(title: "My rules", systemImage: "pencil.and.list.clipboard", color: .indigo)
+                    }
+                    Toggle(isOn: $cosmeticFiltering) {
+                        SettingsLabel(title: "Hide page elements", systemImage: "eye.slash.fill", color: .purple)
+                    }
+                    .onChange(of: cosmeticFiltering) { _, enabled in applyCosmeticFiltering(enabled) }
                 } header: {
                     Text("Blocking")
                 } footer: {
@@ -30,22 +40,28 @@ struct SettingsView: View {
 
                 Section {
                     NavigationLink {
-                        HostListEditor(
-                            title: "Allowed sites",
-                            explanation: "Nothing is blocked on these sites or for these domains. Use *.example.com for a site and all its subdomains.",
-                            keyPath: \.allowlist)
+                        HostListEditor.allowedSites
                     } label: {
-                        LabeledContent("Allowed sites", value: "\(allowCount)")
+                        LabeledContent {
+                            Text(allowCount, format: .number)
+                        } label: {
+                            SettingsLabel(title: "Allowed sites", systemImage: "checkmark.shield.fill", color: .green)
+                        }
                     }
                     NavigationLink {
-                        HostListEditor(
-                            title: "Never filtered",
-                            explanation: "HTTPS connections to these hosts are never decrypted. Apple services, banks and apps that pin certificates are already on a built-in list.",
-                            keyPath: \.passthrough)
+                        HostListEditor.neverFiltered
                     } label: {
-                        LabeledContent("Never filtered", value: "\(passthroughCount)")
+                        LabeledContent {
+                            Text(passthroughCount, format: .number)
+                        } label: {
+                            SettingsLabel(title: "Never filtered", systemImage: "lock.open.fill", color: .orange)
+                        }
                     }
-                    NavigationLink("Learned certificate pins") { PinsView() }
+                    NavigationLink {
+                        PinsView()
+                    } label: {
+                        SettingsLabel(title: "Learned certificate pins", systemImage: "pin.fill", color: .pink)
+                    }
                 } header: {
                     Text("Exceptions")
                 }
@@ -53,15 +69,37 @@ struct SettingsView: View {
                 // The Home notice's advice stays here after it is dismissed.
                 if ConnectivityAssist.isAvailable {
                     Section {
-                        Button("Show the notice on Home") { connectivityAssistNoticeDismissed = false }
-                            .disabled(!connectivityAssistNoticeDismissed)
+                        Button {
+                            connectivityAssistNoticeDismissed = false
+                        } label: {
+                            SettingsLabel(title: "Show the notice on Home", systemImage: "wifi.exclamationmark", color: .blue)
+                        }
+                        .disabled(!connectivityAssistNoticeDismissed)
                     } header: {
                         Text("Connectivity Assist")
                     } footer: {
                         Text(ConnectivityAssist.advice)
                     }
                 }
+
+                Section {
+                    NavigationLink {
+                        DiagnosticsView()
+                    } label: {
+                        SettingsLabel(title: "Diagnostics", systemImage: "waveform.path.ecg", color: .gray)
+                    }
+                    NavigationLink {
+                        ReportView()
+                    } label: {
+                        SettingsLabel(title: "Report a problem", systemImage: "exclamationmark.bubble.fill", color: .red)
+                    }
+                } header: {
+                    Text("Support")
+                } footer: {
+                    Text("Tollgate \(AppBuild.version), build \(AppBuild.label)")
+                }
             }
+            .formScreen(isTab: true)
             .navigationTitle("Settings")
             // On the List, so it also runs when a pushed editor pops back.
             .onAppear(perform: reload)
@@ -96,17 +134,82 @@ struct SettingsView: View {
     }
 }
 
+/// A row's title with its coloured symbol, as in the Settings app.
+struct SettingsLabel: View {
+    var title: LocalizedStringKey
+    var systemImage: String
+    var color: Color
+
+    var body: some View {
+        Label {
+            Text(title).foregroundStyle(.primary)
+        } icon: {
+            IconBadge(systemImage: systemImage, color: color, size: 29)
+        }
+    }
+}
+
+/// The version and build of the app as the owner reads them.
+enum AppBuild {
+    static var version: String {
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
+    }
+
+    /// "<CI run number> (<short commit>)", or "1 (local)" for a local build.
+    static var label: String {
+        let info = Bundle.main.infoDictionary
+        let number = info?["CFBundleVersion"] as? String ?? "?"
+        let commit = info?["TollgateBuildCommit"] as? String ?? "?"
+        return "\(number) (\(commit))"
+    }
+}
+
 // MARK: - Filter lists
 
 struct FilterListsView: View {
     @EnvironmentObject private var lists: ListUpdater
     @EnvironmentObject private var tunnel: TunnelController
-    @State private var settings = ListSettings.load()
+    /// Read when the screen comes into sight, not when it is made: where there is a
+    /// sidebar the screen is made at launch, and again whenever the tabs are.
+    @State private var settings = ListSettings()
     @State private var adding = false
     @State private var saveError: String?
 
     var body: some View {
         List {
+            Section {
+                Button {
+                    Task {
+                        // Changes compile from the cached lists; "Update now" downloads.
+                        let compiled: Bool
+                        if lists.pendingSettingsChange {
+                            compiled = await lists.applySettings()
+                        } else {
+                            compiled = await lists.update()
+                        }
+                        if compiled { await tunnel.listsUpdated() }
+                    }
+                } label: {
+                    HStack {
+                        Label(lists.pendingSettingsChange ? "Apply changes now" : "Update now",
+                              systemImage: lists.pendingSettingsChange ? "checkmark.circle" : "arrow.clockwise")
+                        Spacer()
+                        if lists.isBusy { ProgressView() }
+                    }
+                }
+                .disabled(lists.isBusy)
+                if case let .downloading(done, total) = lists.state {
+                    ProgressView(value: Double(done), total: Double(max(total, 1)))
+                }
+                StatusLine(text: statusText, tone: lists.state.isFailure ? .failure : .plain)
+                ForEach(lists.warnings, id: \.self) { warning in
+                    StatusLine(text: warning, tone: .warning)
+                }
+                if let saveError {
+                    StatusLine(text: "Not saved: \(saveError)", tone: .failure)
+                }
+            }
+
             Section("Built-in") {
                 ForEach(FilterLists.defaults) { list in
                     Toggle(isOn: Binding(
@@ -117,17 +220,23 @@ struct FilterListsView: View {
                             save()
                         }
                     )) {
-                        VStack(alignment: .leading) {
-                            Text(list.name)
-                            Text(list.target == .dns ? "Domains" : "Requests and page elements")
-                                .font(.caption).foregroundStyle(.secondary)
+                        Label {
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(list.name)
+                                Text(list.target == .dns ? "Domains" : "Requests and page elements")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                        } icon: {
+                            Image(systemName: list.target == .dns ? "network" : "doc.text.magnifyingglass")
+                                .foregroundStyle(list.target == .dns ? Palette.domains : Palette.requests)
                         }
                     }
                 }
             }
+
             Section("Added by you") {
                 ForEach(settings.custom) { list in
-                    VStack(alignment: .leading) {
+                    VStack(alignment: .leading, spacing: 1) {
                         Text(list.name)
                         Text("\(list.kind.label) · \(list.url)")
                             .font(.caption).foregroundStyle(.secondary).lineLimit(1)
@@ -141,32 +250,15 @@ struct FilterListsView: View {
                     settings.custom.remove(atOffsets: offsets)
                     save()
                 }
-                Button("Add a list") { adding = true }
-            }
-            Section {
-                Button(lists.pendingSettingsChange ? "Apply changes now" : "Update now") {
-                    Task {
-                        // Changes compile from the cached lists; "Update now" downloads.
-                        let compiled: Bool
-                        if lists.pendingSettingsChange {
-                            compiled = await lists.applySettings()
-                        } else {
-                            compiled = await lists.update()
-                        }
-                        if compiled { await tunnel.listsUpdated() }
-                    }
-                }
-                .disabled(lists.isBusy)
-                Text(statusText).font(.footnote).foregroundStyle(.secondary)
-                ForEach(lists.warnings, id: \.self) { warning in
-                    Text(warning).font(.footnote).foregroundStyle(.orange)
-                }
-                if let saveError {
-                    Text("Not saved: \(saveError)").font(.footnote).foregroundStyle(.red)
-                }
+                Button("Add a list", systemImage: "plus") { adding = true }
             }
         }
+        .formScreen()
+        .animation(.settle, value: lists.state)
         .navigationTitle("Filter lists")
+        // The sidebar keeps this screen alive, so it can be older than what is on disk:
+        // My rules, or the copy of this screen under Settings, may have saved since.
+        .onAppear { settings = ListSettings.load() }
         // The updater saved a corrected list type: show it, and keep the next save here
         // from writing the old type back.
         .onChange(of: lists.settingsRevision) { _, _ in settings = ListSettings.load() }
@@ -196,9 +288,15 @@ struct FilterListsView: View {
         }
     }
 
+    /// Saves what this screen edits, the switches and the added lists, onto what is on disk
+    /// now, so that rules saved by My rules since this screen loaded are not written back.
     private func save() {
+        var current = ListSettings.load()
+        current.disabledDefaults = settings.disabledDefaults
+        current.custom = settings.custom
         do {
-            try settings.save()
+            try current.save()
+            settings = current
             saveError = nil
             lists.settingsChanged()
         } catch {
@@ -222,18 +320,23 @@ struct AddListView: View {
     var body: some View {
         NavigationStack {
             Form {
-                TextField("Name", text: $name)
-                TextField("https://example.com/list.txt", text: $url)
-                    .keyboardType(.URL)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                Picker("Type", selection: $kind) {
-                    ForEach(CustomList.Kind.allCases) { Text($0.label).tag($0) }
+                Section {
+                    TextField("Name", text: $name)
+                    TextField("https://example.com/list.txt", text: $url)
+                        .keyboardType(.URL)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
                 }
-                Text("Request rules use adblock syntax and filter requests (HTTPS sites need HTTPS filtering). Domain rules and hosts files block names for every app. If the downloaded list turns out to be a hosts file, or adblock rules when you picked Hosts file, its type is corrected.")
-                    .font(.footnote).foregroundStyle(.secondary)
+                Section {
+                    Picker("Type", selection: $kind) {
+                        ForEach(CustomList.Kind.allCases) { Text($0.label).tag($0) }
+                    }
+                } footer: {
+                    Text("Request rules use adblock syntax and filter requests (HTTPS sites need HTTPS filtering). Domain rules and hosts files block names for every app. If the downloaded list turns out to be a hosts file, or adblock rules when you picked Hosts file, its type is corrected.")
+                }
             }
             .navigationTitle("Add a list")
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
@@ -254,28 +357,48 @@ struct AddListView: View {
 struct MyRulesView: View {
     @EnvironmentObject private var lists: ListUpdater
     @EnvironmentObject private var tunnel: TunnelController
-    @State private var text = ListSettings.load().myRules
+    /// Read when the screen first comes into sight (see `onAppear`).
+    @State private var text = ""
     @State private var saved = true
     @State private var saveError: String?
+    /// True while `text` is being replaced by what is on disk, which is not an edit.
+    @State private var reloading = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 10) {
             Text("One rule per line in adblock syntax, for example ||ads.example.com^ to block a domain or @@||example.com^ to allow one.")
                 .font(.footnote).foregroundStyle(.secondary)
-                .padding(.horizontal)
+                .padding(.horizontal, 4)
             TextEditor(text: $text)
                 .font(.system(.body, design: .monospaced))
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
-                .padding(.horizontal, 12)
-                .onChange(of: text) { _, _ in saved = false }
-            Text(status)
-                .font(.footnote)
-                .foregroundStyle(saveError != nil || lists.state.isFailure ? .red : .secondary)
-                .padding(.horizontal)
-                .padding(.bottom, 8)
+                .scrollContentBackground(.hidden)
+                .padding(10)
+                .background(Palette.card, in: .rect(cornerRadius: 18))
+                .onChange(of: text) { _, _ in
+                    if reloading { reloading = false } else { saved = false }
+                }
+            StatusLine(text: status, tone: saveError != nil || lists.state.isFailure ? .failure : .plain)
+                .padding(.horizontal, 4)
         }
+        .padding(.horizontal)
+        .padding(.bottom, 8)
+        .frame(maxWidth: Column.readable)
+        .frame(maxWidth: .infinity)
+        .background { CanvasBackground() }
+        .screenTitle()
         .navigationTitle("My rules")
+        // The sidebar keeps this screen alive; rules without unsaved edits are shown as
+        // they are on disk now.
+        .onAppear {
+            guard saved else { return }
+            let stored = ListSettings.load().myRules
+            if stored != text {
+                reloading = true
+                text = stored
+            }
+        }
         .toolbar {
             Button(saved && lists.pendingSettingsChange ? "Retry" : "Save") {
                 var settings = ListSettings.load()
@@ -329,6 +452,22 @@ struct HostListEditor: View {
     @State private var draft = ""
     @State private var error: String?
 
+    /// Sites where nothing is blocked.
+    static var allowedSites: HostListEditor {
+        HostListEditor(
+            title: "Allowed sites",
+            explanation: "Nothing is blocked on these sites or for these domains. Use *.example.com for a site and all its subdomains.",
+            keyPath: \.allowlist)
+    }
+
+    /// Hosts whose HTTPS connections are never decrypted.
+    static var neverFiltered: HostListEditor {
+        HostListEditor(
+            title: "Never filtered",
+            explanation: "HTTPS connections to these hosts are never decrypted. Apple services, banks and apps that pin certificates are already on a built-in list.",
+            keyPath: \.passthrough)
+    }
+
     var body: some View {
         List {
             Section {
@@ -344,19 +483,24 @@ struct HostListEditor: View {
                         .disabled(draft.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
                 if let error {
-                    Text(error).font(.footnote).foregroundStyle(.red)
+                    StatusLine(text: error, tone: .failure)
                 }
             } footer: {
                 Text(explanation)
             }
             Section {
-                ForEach(patterns, id: \.self) { Text($0) }
-                    .onDelete { offsets in
-                        patterns.remove(atOffsets: offsets)
-                        save()
-                    }
+                ForEach(patterns, id: \.self) { pattern in
+                    Text(pattern)
+                        .font(.body.monospaced())
+                }
+                .onDelete { offsets in
+                    patterns.remove(atOffsets: offsets)
+                    save()
+                }
             }
         }
+        .formScreen()
+        .animation(.settle, value: patterns)
         .navigationTitle(title)
         .onAppear { patterns = CoreConfig.load()[keyPath: keyPath] }
     }
@@ -403,7 +547,14 @@ struct PinsView: View {
                     Text("None yet").foregroundStyle(.secondary)
                 }
                 ForEach(pins) { pin in
-                    LabeledContent(pin.host, value: pin.date.formatted(date: .abbreviated, time: .omitted))
+                    LabeledContent {
+                        Text(pin.date.formatted(date: .abbreviated, time: .omitted))
+                    } label: {
+                        Text(pin.host)
+                            .font(.body.monospaced())
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
                 }
                 .onDelete { offsets in
                     forget(offsets.map { pins[$0].host })
@@ -412,12 +563,18 @@ struct PinsView: View {
                 Text("Apps that reject the Tollgate certificate are passed through automatically, for up to 30 days at a time. Forget a host to filter it again.")
             }
             if !pins.isEmpty {
-                Button("Forget all", role: .destructive) { forget(pins.map(\.host)) }
+                Button(role: .destructive) {
+                    forget(pins.map(\.host))
+                } label: {
+                    DestructiveLabel("Forget all", systemImage: "trash")
+                }
             }
             if let error {
-                Text(error).font(.footnote).foregroundStyle(.red)
+                StatusLine(text: error, tone: .failure)
             }
         }
+        .formScreen()
+        .animation(.settle, value: pins)
         .navigationTitle("Learned pins")
         .task { await reload() }
         .refreshable { await reload() }

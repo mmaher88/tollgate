@@ -16,6 +16,8 @@ libc = { workspace = true }
 log = { workspace = true }
 ring = { workspace = true }
 rustls = { workspace = true }
+# Already in the tree through tollgate-policy; the counters file is read and written with it.
+serde_json = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true }
 tollgate-common = { workspace = true }

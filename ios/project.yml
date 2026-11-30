@@ -25,6 +25,9 @@ targets:
   Tollgate:
     type: application
     platform: iOS
+    # The interface is built on Liquid Glass, which came with iOS 26. The tunnel below has
+    # no interface and keeps the project's deployment target.
+    deploymentTarget: "26.0"
     sources:
       - path: App
       - path: Shared
@@ -39,9 +42,22 @@ targets:
         # as "Missing Compliance" for the question to be answered in App Store Connect.
         ITSAppUsesNonExemptEncryption: false
         TollgateBuildCommit: $(TOLLGATE_BUILD_COMMIT)
-        UILaunchScreen: {}
+        # The aurora's colour (App/Assets.xcassets), so that the app does not open on a
+        # white screen before Home's first frame.
+        UILaunchScreen:
+          UIColorName: LaunchBackground
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        # An iPad app that can share the screen has to support every orientation.
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
         UIBackgroundModes:
           - fetch
         BGTaskSchedulerPermittedIdentifiers:
@@ -58,7 +74,7 @@ targets:
           - ${TOLLGATE_APP_GROUP}
     settings:
       base:
-        TARGETED_DEVICE_FAMILY: "1"
+        TARGETED_DEVICE_FAMILY: "1,2"
         PRODUCT_BUNDLE_IDENTIFIER: ${TOLLGATE_BUNDLE_ID}
         # App/AppIcon.icon (Icon Composer), drawn by tooling/scripts/draw-icon.py. Xcode also
         # generates flat icons for iOS 17 to 25 from it.
@@ -94,8 +110,38 @@ targets:
           - ${TOLLGATE_APP_GROUP}
     settings:
       base:
-        TARGETED_DEVICE_FAMILY: "1"
+        TARGETED_DEVICE_FAMILY: "1,2"
         PRODUCT_BUNDLE_IDENTIFIER: ${TOLLGATE_TUNNEL_BUNDLE_ID}
         PROVISIONING_PROFILE_SPECIFIER: ${TOLLGATE_TUNNEL_PROFILE}
     dependencies:
       - sdk: NetworkExtension.framework
+  # Walks through the screens of a demo run in the simulator and keeps a picture of each
+  # (see Screens/ScreensWalk.swift); run by the `screens` workflow. It has a scheme of its
+  # own, so a build of the app for a device does not see it.
+  TollgateScreens:
+    type: bundle.ui-testing
+    platform: iOS
+    deploymentTarget: "26.0"
+    sources:
+      - path: Screens
+    settings:
+      base:
+        TARGETED_DEVICE_FAMILY: "1,2"
+        PRODUCT_BUNDLE_IDENTIFIER: ${TOLLGATE_BUNDLE_ID}.screens
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: Tollgate
+        SWIFT_STRICT_CONCURRENCY: minimal
+        # The walk does not use the Rust core.
+        OTHER_LDFLAGS: ""
+    dependencies:
+      - target: Tollgate
+schemes:
+  TollgateScreens:
+    build:
+      targets:
+        Tollgate: all
+        TollgateScreens: [test]
+    test:
+      config: Debug
+      targets:
+        - TollgateScreens

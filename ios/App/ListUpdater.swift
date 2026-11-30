@@ -86,6 +86,9 @@ final class ListUpdater: ObservableObject {
         lastAttempt = defaults.object(forKey: Self.lastAttemptKey) as? Date ?? updated
         lastAttemptPartial = defaults.bool(forKey: Self.lastAttemptPartialKey)
         warnings = defaults.stringArray(forKey: Self.warningsKey) ?? []
+        #if DEBUG
+        if let scenario = Demo.scenario { showDemo(scenario) }
+        #endif
     }
 
     /// Whether an automatic full update is due. Based on the last attempt, not the last
@@ -215,6 +218,9 @@ final class ListUpdater: ObservableObject {
 
     private func run(refresh: Bool, deadline: Date?) async -> Bool {
         guard !isBusy else { return false }
+        #if DEBUG
+        if Demo.isOn { return await runDemo(refresh: refresh) }
+        #endif
         // Every entry point (launch and foreground refresh, Update, Apply changes now, My
         // rules) can be followed by the user leaving the app; without this iOS suspends it
         // mid-download and the list in flight fails with a lost connection.
@@ -454,3 +460,41 @@ final class ListUpdater: ObservableObject {
         return String(decoding: data, as: UTF8.self)
     }
 }
+
+#if DEBUG
+extension ListUpdater {
+    /// The lists as a demo run shows them (see `Demo`): compiled a while ago, or, in the
+    /// setup scenario, not downloaded yet.
+    private func showDemo(_ scenario: Demo.Scenario) {
+        let downloaded = scenario != .setup
+        compiled = downloaded
+        lastReport = downloaded ? Demo.compileReport : nil
+        lastUpdated = downloaded ? Date(timeIntervalSinceNow: -2 * 60 * 60) : nil
+        lastAttempt = lastUpdated
+        lastAttemptPartial = false
+        pendingSettingsChange = false
+        warnings = []
+    }
+
+    /// Acts out an update: the states a real one goes through, without the network or the
+    /// compiler.
+    private func runDemo(refresh: Bool) async -> Bool {
+        let total = FilterLists.defaults.count
+        if refresh || !compiled {
+            for done in 0..<total {
+                state = .downloading(done: done, total: total)
+                try? await Task.sleep(nanoseconds: 180_000_000)
+            }
+        }
+        state = .compiling
+        try? await Task.sleep(nanoseconds: 900_000_000)
+        lastReport = Demo.compileReport
+        compiled = true
+        if refresh { lastUpdated = Date() }
+        lastAttempt = Date()
+        pendingSettingsChange = false
+        state = .idle
+        return true
+    }
+}
+#endif

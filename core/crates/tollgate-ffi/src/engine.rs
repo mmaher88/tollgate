@@ -28,6 +28,7 @@ use tollgate_policy::{Config, HostPattern, Policy};
 
 use crate::ca::{load_ca, write_private};
 use crate::controls::{BlockEvent, LearnedPin, count, learned_pins};
+use crate::counters::{COUNTERS_FILE, COUNTERS_SAVE_INTERVAL, CountersFile};
 use crate::error::{TollgateError, catch_panic, panic_message};
 
 /// Name of the thread that runs the proxy and the DNS forwarder.
@@ -40,7 +41,7 @@ pub const PINS_SAVE_INTERVAL: Duration = Duration::from_secs(30);
 /// Forwarded queries waiting for the runtime; when full, new ones get SERVFAIL at once.
 pub const FORWARD_QUEUE: usize = 256;
 /// Threads tokio may start for blocking work (the proxy's `getaddrinfo` calls, and writing
-/// the learned pins).
+/// the learned pins and the counters).
 const MAX_BLOCKING_THREADS: usize = 4;
 /// How long `stop` waits for blocking work such as a hung `getaddrinfo`.
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(1);
@@ -123,7 +124,9 @@ impl LocalJobs {
     }
 }
 
-/// Counters since the engine was created. Mirrors `tollgate_common::stats::StatsSnapshot`.
+/// Counters. From [`Engine::stats`] they count since counting began, which may be long
+/// before this engine ([`Engine::counting_since`]); from [`Engine::session_stats`], since
+/// the engine was created. Mirrors `tollgate_common::stats::StatsSnapshot`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, uniffi::Record)]
 pub struct Stats {
     pub dns_queries: u64,
@@ -190,6 +193,8 @@ pub struct EngineOptions {
     /// How often the running engine checks whether the learned pins changed and saves
     /// them. `stop` saves them too, but jetsam or a crash ends the extension without it.
     pub pins_save_interval: Duration,
+    /// The same for the counters, which change all the time while the phone is in use.
+    pub counters_save_interval: Duration,
     /// How long a local network query waits for [`Engine::complete_local`] before it is
     /// answered SERVFAIL (checked when the next local query arrives).
     pub local_deadline: Duration,
@@ -202,6 +207,7 @@ impl Default for EngineOptions {
             forward_queue: FORWARD_QUEUE,
             forward_in_flight: tollgate_dns::MAX_IN_FLIGHT - tollgate_dns::LOOKUP_PERMITS,
             pins_save_interval: PINS_SAVE_INTERVAL,
+            counters_save_interval: COUNTERS_SAVE_INTERVAL,
             local_deadline: LOCAL_DEADLINE,
         }
     }
@@ -226,6 +232,8 @@ struct Work {
     in_flight: usize,
     pins: Arc<PinsFile>,
     pins_save_interval: Duration,
+    counters: Arc<CountersFile>,
+    counters_save_interval: Duration,
 }
 
 /// The tunnel's Rust side: DNS answers, the DNS forwarder and the HTTPS proxy.
@@ -236,6 +244,8 @@ pub struct Engine {
     options: EngineOptions,
     mitm_active: bool,
     stats: Arc<Counters>,
+    /// Keeps `stats` from one engine to the next.
+    counters: Arc<CountersFile>,
     /// The blocked log, shared by the DNS handler and the proxy.
     events: Arc<EventLog>,
     dns: Arc<DnsHandler>,
@@ -249,9 +259,9 @@ pub struct Engine {
 #[uniffi::export]
 impl Engine {
     /// Parses `config_json` and loads what `data_dir` holds: `engine.dat`, `domains.bin`,
-    /// `ca.pem` with `ca.key`, and `learned-pins.json`. Each file is optional; a file that
-    /// cannot be loaded is logged and skipped. HTTPS interception needs both the CA and
-    /// `engine.dat`; without them every connection is passed through.
+    /// `ca.pem` with `ca.key`, `learned-pins.json` and `counters.json`. Each file is
+    /// optional; a file that cannot be loaded is logged and skipped. HTTPS interception
+    /// needs both the CA and `engine.dat`; without them every connection is passed through.
     #[uniffi::constructor]
     pub fn new(config_json: String, data_dir: String) -> Result<Arc<Engine>, TollgateError> {
         catch_panic(|| {
@@ -266,7 +276,8 @@ impl Engine {
     }
 
     /// Stops the proxy and the forwarder, joins the runtime thread and saves the learned
-    /// pins. Does nothing when not running. Queries still queued are dropped.
+    /// pins and the counters. Does nothing when not running. Queries still queued are
+    /// dropped.
     pub fn stop(&self) {
         let _ = catch_panic(|| {
             self.stop_runtime();
@@ -305,8 +316,30 @@ impl Engine {
         })
     }
 
+    /// Everything counted since counting began: by this engine and by the engines before
+    /// it that had the same `data_dir`, whose counts `counters.json` kept.
     pub fn stats(&self) -> Stats {
         catch_panic(|| Ok(self.stats.snapshot().into())).unwrap_or_default()
+    }
+
+    /// What this engine counted itself, since it was created (or since `reset_stats`).
+    pub fn session_stats(&self) -> Stats {
+        catch_panic(|| Ok(self.counters.session().into())).unwrap_or_default()
+    }
+
+    /// When counting began, in Unix seconds: when the first engine with this `data_dir`
+    /// was created, or when the counters were last reset.
+    pub fn counting_since(&self) -> u64 {
+        catch_panic(|| Ok(self.counters.since())).unwrap_or_default()
+    }
+
+    /// Sets every counter to zero, begins counting now, and saves `counters.json` at
+    /// once. The blocked log is kept.
+    pub fn reset_stats(&self) {
+        let _ = catch_panic(|| {
+            self.counters.reset(clock::unix_secs());
+            Ok(())
+        });
     }
 
     /// The learned pins as JSON, the format of `learned-pins.json`.
@@ -484,6 +517,12 @@ impl Engine {
                 message: e.to_string(),
             })?;
         let stats = Arc::new(Counters::default());
+        // Before anything counts: the counters go on from what earlier engines left.
+        let counters = Arc::new(CountersFile::open(
+            data_dir.join(COUNTERS_FILE),
+            stats.clone(),
+            clock::unix_secs(),
+        ));
         let events = Arc::new(EventLog::new());
         let proxy = Arc::new(ProxyContext {
             policy: Arc::new(policy),
@@ -511,6 +550,7 @@ impl Engine {
             options,
             mitm_active,
             stats,
+            counters,
             events,
             dns,
             proxy,
@@ -663,6 +703,8 @@ impl Engine {
             in_flight: self.options.forward_in_flight.max(1),
             pins: self.pins.clone(),
             pins_save_interval: self.options.pins_save_interval,
+            counters: self.counters.clone(),
+            counters_save_interval: self.options.counters_save_interval,
         };
         let (shutdown, stopped) = oneshot::channel();
         let (ready_tx, ready) = std::sync::mpsc::sync_channel(1);
@@ -717,6 +759,7 @@ impl Engine {
             log::error!("the runtime thread panicked");
         }
         self.pins.save(true);
+        self.counters.save();
         log::info!("engine stopped, proxy port {port} closed");
     }
 }
@@ -902,6 +945,8 @@ async fn serve(
         in_flight,
         pins,
         pins_save_interval,
+        counters,
+        counters_save_interval,
     } = work;
     // The proxy looks upstream names up over the same DoH connections, so they do not go
     // to the network's resolver in plain text, whatever iOS does with the extension's own
@@ -912,14 +957,16 @@ async fn serve(
     };
     let forwarding = tokio::spawn(forward(queue, resolver, dns, sink, in_flight));
     let saving = tokio::spawn(save_pins_periodically(pins, pins_save_interval));
+    let counting = tokio::spawn(save_counters_periodically(counters, counters_save_interval));
     tollgate_mitm::serve_with_options(listener, proxy, options, async move {
         let _ = stopped.await;
     })
     .await;
     forwarding.abort();
     // A write already on the blocking pool keeps running; `stop` saves after it, on the
-    // same lock, with pins at least as new.
+    // same lock, with pins at least as new. The same holds for the counters.
     saving.abort();
+    counting.abort();
 }
 
 /// Saves the learned pins every `interval` if they changed, so pins survive an extension
@@ -935,6 +982,23 @@ async fn save_pins_periodically(pins: Arc<PinsFile>, interval: Duration) {
             let pins = pins.clone();
             // The write ends with an fsync, too slow for the runtime's only thread.
             let _ = tokio::task::spawn_blocking(move || pins.save(false)).await;
+        }
+    }
+}
+
+/// Saves the counters every `interval` if one changed, so that an extension that ends
+/// without `stop` (jetsam, a crash) loses the counts of one interval at most.
+async fn save_counters_periodically(counters: Arc<CountersFile>, interval: Duration) {
+    let mut ticks = tokio::time::interval(interval.max(Duration::from_millis(1)));
+    ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    // The first tick completes at once.
+    ticks.tick().await;
+    loop {
+        ticks.tick().await;
+        if counters.changed() {
+            let counters = counters.clone();
+            // The write ends with an fsync, too slow for the runtime's only thread.
+            let _ = tokio::task::spawn_blocking(move || counters.save()).await;
         }
     }
 }
@@ -1057,6 +1121,81 @@ mod tests {
             threads.iter().all(|t| t.as_deref() != Some(RUNTIME_THREAD)),
             "saved on {threads:?}"
         );
+        engine.stop();
+    }
+
+    fn engine_in(dir: &Path) -> Arc<Engine> {
+        Engine::new("{}".to_string(), dir.to_str().unwrap().to_string()).unwrap()
+    }
+
+    #[test]
+    fn counters_outlast_the_engine() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = engine_in(dir.path());
+        first.start(Arc::new(NullSink)).unwrap();
+        Counters::inc(&first.stats.dns_blocked);
+        Counters::add(&first.stats.bytes_intercepted, 1500);
+        let since = first.counting_since();
+        assert!(since > 0);
+        assert_eq!(first.session_stats(), first.stats());
+        first.stop();
+
+        // The next start of the tunnel: the totals go on, and what this engine counted
+        // itself begins at zero.
+        let second = engine_in(dir.path());
+        assert_eq!(second.counting_since(), since);
+        assert_eq!(second.stats().dns_blocked, 1);
+        assert_eq!(second.stats().bytes_intercepted, 1500);
+        assert_eq!(second.session_stats(), Stats::default());
+        second.start(Arc::new(NullSink)).unwrap();
+        Counters::inc(&second.stats.dns_blocked);
+        assert_eq!(second.stats().dns_blocked, 2);
+        assert_eq!(second.session_stats().dns_blocked, 1);
+        assert_eq!(second.session_stats().bytes_intercepted, 0);
+        second.stop();
+
+        let third = engine_in(dir.path());
+        assert_eq!(third.stats().dns_blocked, 2);
+        third.reset_stats();
+        assert_eq!(third.stats(), Stats::default());
+        assert!(third.counting_since() >= since);
+        Counters::inc(&third.stats.http_blocked);
+        assert_eq!(third.session_stats().http_blocked, 1);
+        // Never started, so never stopped: the reset alone is in the file.
+        drop(third);
+        assert_eq!(engine_in(dir.path()).stats(), Stats::default());
+    }
+
+    /// An extension that iOS ends never calls `stop`.
+    #[test]
+    fn counters_are_saved_while_running() {
+        let dir = tempfile::tempdir().unwrap();
+        let options = EngineOptions {
+            counters_save_interval: Duration::from_millis(50),
+            ..EngineOptions::default()
+        };
+        let engine = Engine::with_options("{}", dir.path(), options).unwrap();
+        engine.start(Arc::new(NullSink)).unwrap();
+        Counters::inc(&engine.stats.http_blocked);
+        let path = dir.path().join(COUNTERS_FILE);
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while !std::fs::read_to_string(&path).is_ok_and(|json| json.contains(r#""http_blocked":1"#))
+        {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the counters were not saved"
+            );
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(engine.port().is_some(), "saved while the engine runs");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+        // What the next extension finds, had this one been ended here.
+        assert_eq!(engine_in(dir.path()).stats().http_blocked, 1);
         engine.stop();
     }
 

@@ -9,6 +9,7 @@ uniffi::setup_scaffolding!();
 
 mod ca;
 mod controls;
+mod counters;
 mod engine;
 mod error;
 mod fds;
@@ -23,6 +24,7 @@ pub use controls::{
     BlockEvent, EventKind, LearnedPin, forget_stored_pins, stored_learned_pins,
     validate_host_pattern,
 };
+pub use counters::{COUNTERS_FILE, COUNTERS_SAVE_INTERVAL};
 pub use engine::{
     DnsRecord, Engine, EngineOptions, FORWARD_QUEUE, LEARNED_PINS_FILE, LOCAL_DEADLINE,
     LOCAL_PENDING, LocalResolver, PINS_SAVE_INTERVAL, PacketSink, RUNTIME_THREAD, Stats,

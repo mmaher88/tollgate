@@ -1,0 +1,90 @@
+name: screens
+
+# Runs the app in the iOS Simulator with a stand-in for the tunnel (the app's Demo), walks
+# through its screens in the light and the dark appearance, and stores a picture of each as
+# an artifact: what the app looks like, without a Mac. Every device is a job of its own
+# with an artifact of its own: an iPhone and a 13-inch iPad on every run, and when asked
+# an 11-inch iPad, on which the app arranges itself differently, and the iPhone that folds.
+on:
+  # On a branch, whenever the interface changes. On main it is only run by hand.
+  push:
+    branches-ignore: [main]
+    paths:
+      - ios/App/**
+      - ios/Screens/**
+      - ios/project.yml
+      - tooling/ci/screens.sh
+      - .github/workflows/screens.yml
+  workflow_dispatch:
+    inputs:
+      devices:
+        description: The devices to walk on
+        type: choice
+        default: iphone and ipad
+        options:
+          - iphone and ipad
+          - ipad11 and duo
+          - all four
+
+permissions:
+  contents: read
+
+# One run at a time on a branch. A push replaces the run under way, since its pictures
+# are of an older commit; a run started by hand waits for its turn. Two runs side by side
+# were tried: with four simulators on runners that share a machine, one simulator shut
+# down in the middle of its walk and another never finished starting.
+concurrency:
+  group: screens-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
+
+jobs:
+  walk:
+    strategy:
+      fail-fast: false
+      # Two at a time. The runners share a machine: with four simulators starting at once
+      # the app took over two minutes to launch, and the walk gave up on it.
+      max-parallel: 2
+      matrix:
+        device: >-
+          ${{ fromJSON(
+            inputs.devices == 'all four' && '["iphone", "ipad", "ipad11", "duo"]'
+            || inputs.devices == 'ipad11 and duo' && '["ipad11", "duo"]'
+            || '["iphone", "ipad"]') }}
+    name: walk (${{ matrix.device }})
+    runs-on: xcode-27
+    timeout-minutes: 45
+    env:
+      IPHONEOS_DEPLOYMENT_TARGET: "17.0"
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Load identifiers
+        run: grep -E '^[A-Z_]+=' tooling/config.env | tr -d '"' >> "$GITHUB_ENV"
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios-sim,x86_64-apple-ios
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: core
+          key: simulator
+
+      - name: Build Rust core and Swift bindings for the simulator
+        run: tooling/scripts/build-core-ios.sh --sim
+
+      - name: Generate Xcode project
+        run: |
+          xcodebuild -version
+          brew install xcodegen
+          cd ios && xcodegen generate
+
+      - name: Walk through the screens
+        run: tooling/ci/screens.sh build/screens ${{ matrix.device }}
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: screens-${{ matrix.device }}
+          path: build/screens
+          retention-days: 14
+          if-no-files-found: warn

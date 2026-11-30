@@ -1567,3 +1567,183 @@ the app measured either. Where this section disagrees with earlier sections, it 
   `googlevideo.com` on YouTube's site in a browser, which would be lost, and none that
   apply inside the YouTube apps), or dropping connections at a wake only after a long
   sleep.
+
+## The interface, rebuilt (2026-11-30)
+
+The owner asked for an interface that is impressive to look at, that uses what iOS 27 and
+SwiftUI offer, and that works on an iPad too. The interface until now was three lists.
+What the screens do is unchanged; this section is about how they look, where things
+live, and how a change to them is checked without a Mac. Where it disagrees with the
+App section above, it wins.
+
+- **One idea.** The app is its icon, alive. Home stands on an aurora in the icon's
+  colours, drawn as a mesh gradient whose points wander. On it is the icon's shield:
+  three shields, the outer one of Liquid Glass over the aurora, around a core that is lit
+  while protection is on. The state of the app is told by light: with protection on the
+  aurora is teal and the core glows; with it off the aurora is slate and the core is
+  dark; while protection starts or stops a light runs round the core. Every block the
+  app sees while it is open sends a ring out from the shield.
+- **Home** has the shield, a sentence about the state, and one button that turns
+  protection on and off. Under them, on glass tiles: everything blocked since the tunnel
+  started, with a meter of the last two minutes; domains and requests blocked, each with
+  its share of all lookups or requests; pages cleaned; connections filtered against
+  passed through, as a ring; the same for the bytes carried; the three steps filtering
+  stands on (filter lists, certificate, HTTPS filtering), each with a check mark when
+  done and with what to do when not, which is everything the Setup section did; and the
+  tunnel's memory and processor time, which leads to Diagnostics. The counters are
+  hidden while the tunnel is off. Home always shows light text on the aurora, in the
+  light appearance too, where the aurora is the icon's daytime field.
+- **The numbers are the tunnel's.** A total counts from when counting began, and says
+  so ("since Nov 27"; at first it counted from when the tunnel process started, see
+  "Counters that outlast the tunnel" below). The only figure the app makes itself is the
+  meter: the difference between one reading of the counters and the next, two seconds
+  apart, kept for two minutes while the app is open (`BlockPulse`). It starts empty at
+  every launch, and a reading after a gap, or from another tunnel process, is not
+  counted. The app stores nothing of its own and no history is invented.
+- **Activity** has a chart of when the listed blocks happened, domains under requests,
+  and under it the four hosts blocked most often, each with a bar; a tap on one searches
+  the list for it. A block opens as a sheet with all of it and the actions the dialog had
+  (never block the host, allow everything on the page, copy); the same actions are on a
+  long press, and allow and copy on a swipe.
+- **Settings** has the rows of the Settings app and a Support section. Diagnostics is a
+  screen of its own, reached from Home and from Settings, and "Report a problem" is at
+  its bottom and in Settings.
+- **iPad.** The app is for both device families. The tabs are a `TabView` in the
+  sidebar-adaptable style: a bar at the bottom of an iPhone, a bar at the top of an iPad
+  that turns into a sidebar. The sidebar also lists the places inside Settings (filter
+  lists, my rules, allowed sites, never filtered, learned pins, diagnostics, report), in
+  three sections. The sections are hidden from the bar at the top, which a tab view only
+  honours when it is customizable; so it is, and the owner can drag a place from the
+  sidebar into the bar and reorder the sections (kept in the app's defaults under
+  `tabs.customization`). The three tabs themselves cannot be moved or removed. The
+  sidebar fills the row of the place that is showing with the tint and writes on it in
+  white, which the app's pale aqua does not carry in the dark appearance; where there
+  is a sidebar the frame has a deeper teal of its own (`Palette.chrome`) and the
+  screens keep theirs. All of this is asked of an iPad in a wide window, not of a wide
+  window alone: a large iPhone on its side is as wide as a small iPad, has no sidebar,
+  and keeps its tab bar at the bottom. A list
+  or a form keeps its rows in a column of 720 points in the middle of a wide window,
+  under a small title; the list itself stays as wide as the window. A place opened
+  from the sidebar is the first screen of a tab, and the bar at the top shows no title
+  for one: the tab says it. For these places the tab does not. With the sidebar away
+  the bar names the section, which two or three places share. So each has its name at
+  the head of its column, in a bar of its own (`safeAreaBar`) under which the rows
+  fade out as they do under the system's bars (`sidebarPlace`). Activity in a
+  window of 900 points or more has two panes: the chart and the most blocked hosts stay
+  in sight on the left while the blocks scroll on the right. The blocks are one list in
+  either arrangement, so the list keeps its place when a sidebar is shown or the iPad
+  is turned. Home arranges itself by the
+  width it gets: under 700
+  points one column; from 700 the shield beside its words; from 1,000 the shield in a
+  column of its own that stays put while the tiles scroll. The tiles stand four to a row
+  where a row has 760 points, and two to a row otherwise. The width is measured on a
+  clear view behind the arrangement, never on the arrangement: measured on itself, the
+  two columns came out a fraction of a point wider than the screen, which made the
+  shield's column wider, and an iPad laid Home out again and again without ever drawing
+  it.
+- **The iPhone that folds** needed nothing of its own. Open, it puts the clock, the
+  toolbar's buttons and the tab bar in a strip at the side of its screen, and gives the
+  app the rest, which is narrower than 700 points: Home is the iPhone's column there.
+  `ArrangementView`, which iOS 27.1 has for laying two views out around the fold, was
+  looked at and left alone: the fold cannot be bent in CI, so nothing built on it could
+  have been seen.
+- **Above the tab bar** an accessory shows the state of
+  protection and the count, or what the app is busy with (an update of the lists, a
+  restart after a change in Settings), and while protection is off the button that turns
+  it on. It cannot turn protection off: a stray touch near the tab bar should not.
+  At first Home went without it, since the shield says the same. But a tab bar at the
+  bottom is as wide as the accessory above it and a short capsule without one, so the
+  bar changed its width at every change of tab to or from Home, in the middle of its
+  own animation, which the owner saw as a hiccup. With the bar at the bottom the
+  accessory is now on every tab: a frame that keeps its shape is worth a word said
+  twice. On Home it has the aurora behind its glass and light words in either
+  appearance. An iPad, whose tab bar is at the top and depends on nothing, still shows
+  it on every tab but Home.
+- **Where the logic went.** Turning HTTPS filtering off when iOS does not trust the
+  certificate was code of the Home screen; it is `FilteringModel`, owned by `AppModel`.
+  Loading the tunnel's configuration, preparing the certificate and applying list
+  changes left over from Settings are still Home's, and run whenever Home comes into
+  sight, as they did. Reading the counters, and what has to happen when the app comes
+  to the front or the tunnel's status changes, stopped when another tab was selected;
+  they belong to the frame of the app now (`KeepsCurrent`) and run on every tab, since
+  the accessory above the tab bar shows the same numbers. The counters are read every
+  two seconds only while the app is in front, not while it finishes work in the
+  background. The frame itself (`RootView`) watches none of this: its body makes every
+  tab's screen anew, and with a sidebar that includes screens which read files when
+  they appear, so those read when they come into sight and not when they are made.
+- **System versions.** The app's deployment target is iOS 26, where Liquid Glass came
+  from; the tunnel's stays iOS 17, and nothing about how the tunnel is built changes.
+  Taking the accessory away on Home needs 26.1 and is behind an availability check.
+  iPadOS 27 does not run on the iPads with an A12 chip, which iPadOS 26 does, so 26
+  keeps those. One thing iOS 27 added was tried and taken out: a navigation bar that
+  steps back while a list scrolls lets the rows run into the clock.
+- **Drawn by hand.** The ring of the Connections tile was a Swift Charts sector chart
+  at first, and brought the app down at launch on iOS 27.2 (Charts trapped on a number
+  that was not finite); it is two trimmed circles. The shield's three outlines are not
+  computed in the app either: `tooling/scripts/draw-icon.py`, which draws the icon,
+  writes them into `ShieldOutlines.swift` from the same numbers, the inner ones as even
+  insets of the outer one.
+- **Motion.** Everything that moves on its own (the aurora, the breathing light, the
+  glint, the running light) stands still with Reduce Motion, in Low Power Mode and in a
+  demo run that asks for it. Changes of state animate either way. The aurora is drawn
+  thirty times a second while Home is in sight and not otherwise; the glint is started
+  every seven seconds and costs nothing in between.
+- **Seeing it without a Mac.** Swift is compiled only in CI and the simulator has no
+  packet tunnel. `Demo`, in debug builds for the simulator only, puts a `DemoTunnel` in
+  the tunnel's place: launched with `-demo protected`, `off` or `setup`, the status
+  changes the way the real one does and the app's commands are answered in the tunnel's
+  own formats, so the code that reads the answers is the code that runs on a phone. The
+  `screens` workflow builds the core for the simulator and runs a UI test
+  (`ios/Screens`) that walks through every screen, light and dark, and keeps a picture
+  of each: on an iPhone and a 13-inch iPad at every push, and when asked on an 11-inch
+  iPad and the iPhone that folds, which get arrangements of Home the other two do not.
+  Before the walk the app is started once on its own, and a main thread that does not
+  come to rest is reported with a sample of what it is doing; that is how a launch
+  that hangs is told from a walk that finds nothing. Every hook is inside `#if DEBUG`;
+  a build for a device contains none of it.
+- **Limits.** The pictures show still screens: what moves (the aurora, the transitions,
+  the rings) was written from the documentation and has been seen by nobody before the
+  owner's phone. The iOS 26 paths behind the availability checks are not run by CI,
+  whose simulators are iOS 27. The demo's numbers are invented and say nothing about
+  the tunnel.
+
+## Counters that outlast the tunnel (2026-11-30)
+
+The counters lived in the memory of the tunnel process, and that process ends often:
+protection is turned off, the app is updated, iOS takes the extension's memory back. Each
+time Home began again at zero, and the owner asked for totals that stay.
+
+- **The core keeps them.** `counters.json` in the core's directory holds every counter
+  and the time counting began (`core/crates/tollgate-ffi/src/counters.rs`). An engine
+  reads it when it is created and sets its counters to what it holds, before anything
+  counts; it writes it when it stops, and every 60 seconds while it runs if a counter
+  changed, on the blocking pool as the learned pins are written. A tunnel that iOS ends
+  without a stop loses what it counted since the last write, so a minute at most. The
+  file holds numbers and one time, and nothing about what was blocked. A file that is
+  not a counters file is logged and replaced. A file that is there and cannot be opened
+  is left as it is, and that engine counts in memory only: before the first unlock after
+  a restart of the phone the file's data is locked, and replacing it then would end the
+  totals it holds. (The tunnel does not create an engine before that unlock, so this is
+  a second guard.) A counter the file does not name is zero and a name the core does not
+  know is skipped, so a core with other counters keeps what both know.
+- **In the core and not in Swift**, because there it is tested (`cargo test`): the
+  tunnel does not run in the simulator, and nothing in CI would have seen it work.
+- **Two sets of figures.** The tunnel answers `stats` with the totals and with what its
+  own process counted (`TunnelStatsReply`). Home, the accessory and the meter use the
+  totals. Diagnostics and a problem report keep the figures of the running process, next
+  to "Tunnel started": a count of DNS failures or connection resets says something only
+  against how long that tunnel has run. The report also has a row with the totals. An app
+  that finds the tunnel of an earlier build still running right after an update reads
+  its old answer and takes it for both.
+- **Reset.** Diagnostics shows when counting began and has "Reset counters", which asks
+  first. With the tunnel running the engine sets its counters to zero and writes the
+  file at once; with the tunnel off the app removes the file. While the tunnel is
+  starting or stopping the button is off: an engine that may be alive would write its
+  counts over a file removed in that moment.
+- **Not kept: the blocks in Activity.** The list of what was blocked names the hosts and
+  addresses the phone contacted. It stays in the tunnel's memory and begins empty with
+  every tunnel; putting it on disk is a decision about the owner's own traces, and was
+  not asked for.
+- **What is still unseen.** The counters across a real restart of the tunnel on a
+  phone: the tests cover the engine, and the simulator's stand-in tunnel acts the
+  restart out.

@@ -7,7 +7,13 @@ import os
 @MainActor
 final class TunnelController: ObservableObject {
     @Published private(set) var status: NEVPNStatus = .invalid
+    /// The tunnel's counters since counting began. They go on when protection is turned
+    /// off and on, when the app is updated and when iOS restarts the tunnel: the core
+    /// keeps them in a file. Nil while the tunnel is not running.
     @Published private(set) var stats: TunnelStats?
+    /// The same counters for the running tunnel process alone, since it started: what
+    /// Diagnostics and a problem report show.
+    @Published private(set) var sessionStats: TunnelStats?
     @Published private(set) var lastReply: String?
     @Published private(set) var lastError: String?
     /// True while `start()` or `stop()` runs; the Turn on/off button is disabled meanwhile.
@@ -38,6 +44,10 @@ final class TunnelController: ObservableObject {
     private var statusObserver: NSObjectProtocol?
     private var configurationObserver: NSObjectProtocol?
     private let log = AppLog(subsystem: "dev.tollgate.app", category: "tunnel")
+    #if DEBUG
+    /// The stand-in for the tunnel in a demo run (see `Demo`); nil in every other run.
+    private var demo: DemoTunnel?
+    #endif
 
     /// Set while a restart has Connect On Demand turned off. If the app is suspended or
     /// killed before the restart turns it back on, the next load does, so the tunnel does
@@ -85,6 +95,9 @@ final class TunnelController: ObservableObject {
     }
 
     private func loadNow(createIfMissing: Bool) async {
+        #if DEBUG
+        if demo != nil { return }
+        #endif
         do {
             let managers = try await NETunnelProviderManager.loadAllFromPreferences().filter {
                 ($0.protocolConfiguration as? NETunnelProviderProtocol)?.providerBundleIdentifier
@@ -161,6 +174,9 @@ final class TunnelController: ObservableObject {
         defer { busy = false }
         stopRequested = false
         lastError = nil
+        #if DEBUG
+        if let demo { return await demo.start() }
+        #endif
         await load(createIfMissing: true)
         guard let manager else { return }
         do {
@@ -186,6 +202,9 @@ final class TunnelController: ObservableObject {
         // An explicit Turn off wins over an interrupted restart, so the load below does not
         // turn Connect On Demand back on first.
         UserDefaults.standard.removeObject(forKey: Self.onDemandPausedKey)
+        #if DEBUG
+        if let demo { return await demo.stop() }
+        #endif
         await load()
         guard let manager else { return }
         stopRequested = true
@@ -218,6 +237,9 @@ final class TunnelController: ObservableObject {
         while busy { try? await Task.sleep(nanoseconds: 100_000_000) }
         busy = true
         defer { busy = false }
+        #if DEBUG
+        if let demo { return await demo.restart() }
+        #endif
         await load()
         guard let manager else {
             if clearingLearnedPins { Self.removeLearnedPins() }
@@ -386,9 +408,42 @@ final class TunnelController: ObservableObject {
         await listsUpdated()
     }
 
-    func refreshStats() async {
-        guard status == .connected, let data = await send(.stats) else { return }
-        stats = try? JSONDecoder().decode(TunnelStats.self, from: data)
+    /// Reads the tunnel's counters. True when the tunnel answered with counters.
+    @discardableResult
+    func refreshStats() async -> Bool {
+        guard status == .connected, let data = await send(.stats) else { return false }
+        let decoder = JSONDecoder()
+        if let reply = try? decoder.decode(TunnelStatsReply.self, from: data) {
+            stats = reply.total
+            sessionStats = reply.session
+        } else {
+            // The tunnel of an earlier build, still running right after an update of the
+            // app, answers with the counters of its own process and nothing else.
+            stats = try? decoder.decode(TunnelStats.self, from: data)
+            sessionStats = stats
+        }
+        return stats != nil
+    }
+
+    /// Sets the counters to zero and begins counting now. False when that cannot be done
+    /// at this moment: the tunnel is starting or stopping, and an engine that may be alive
+    /// would write its counts over a file removed here.
+    @discardableResult
+    func resetCounters() async -> Bool {
+        switch status {
+        case .connected, .reasserting:
+            guard await send(.resetStats) != nil else { return false }
+            await refreshStats()
+            return true
+        case .disconnected, .invalid:
+            // No engine can be running. Without its file the next one counts from zero.
+            guard let directory = AppGroup.coreDirectory else { return false }
+            let file = directory.appendingPathComponent(TunnelStatsReply.fileName)
+            guard FileManager.default.fileExists(atPath: file.path) else { return true }
+            return (try? FileManager.default.removeItem(at: file)) != nil
+        default:
+            return false
+        }
     }
 
     func sendForDisplay(_ command: TunnelCommand) async {
@@ -404,6 +459,9 @@ final class TunnelController: ObservableObject {
     /// filtering on, the app's own requests go through the tunnel's proxy like Safari's, so
     /// this checks end to end that the root is trusted for websites.
     nonisolated static func httpsBrokenByUntrustedCertificate() async -> Bool {
+        #if DEBUG
+        if Demo.isOn { return false }
+        #endif
         var request = URLRequest(url: URL(string: "https://example.com/")!, timeoutInterval: 15)
         request.httpMethod = "HEAD"
         let session = URLSession(configuration: .ephemeral)
@@ -494,6 +552,9 @@ final class TunnelController: ObservableObject {
     }
 
     private func send(_ command: TunnelCommand, payload: Data? = nil) async -> Data? {
+        #if DEBUG
+        if let demo { return demo.reply(to: command, payload: payload) }
+        #endif
         guard let session = manager?.connection as? NETunnelProviderSession else { return nil }
         let message = TunnelMessage.encode(command, payload: payload)
         return await withCheckedContinuation { continuation in
@@ -519,7 +580,10 @@ final class TunnelController: ObservableObject {
             Task { @MainActor in
                 guard let self, let manager = self.manager else { return }
                 self.status = manager.connection.status
-                if self.status != .connected { self.stats = nil }
+                if self.status != .connected {
+                    self.stats = nil
+                    self.sessionStats = nil
+                }
                 self.track(self.status, on: manager)
             }
         }
@@ -588,3 +652,25 @@ final class TunnelController: ObservableObject {
         lastError = "\(context): \(error.localizedDescription)"
     }
 }
+
+#if DEBUG
+extension TunnelController {
+    /// Puts `demo` in the tunnel's place. From then on nothing here talks to
+    /// NetworkExtension: `start`, `stop` and restarts are acted out, and the commands the
+    /// app sends are answered by `demo` in the tunnel's own formats, so everything that
+    /// reads the answers runs as it does on a phone.
+    func runDemo(_ demo: DemoTunnel) {
+        self.demo = demo
+        demo.onStatus = { [weak self] status in
+            guard let self else { return }
+            self.status = status
+            if status != .connected {
+                self.stats = nil
+                self.sessionStats = nil
+            }
+        }
+        demo.onError = { [weak self] message in self?.lastError = message }
+        status = demo.status
+    }
+}
+#endif
