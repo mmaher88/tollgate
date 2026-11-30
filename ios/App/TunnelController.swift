@@ -402,9 +402,12 @@ final class TunnelController: ObservableObject {
         await listsUpdated()
     }
 
-    func refreshStats() async {
-        guard status == .connected, let data = await send(.stats) else { return }
+    /// Reads the tunnel's counters. True when the tunnel answered with counters.
+    @discardableResult
+    func refreshStats() async -> Bool {
+        guard status == .connected, let data = await send(.stats) else { return false }
         stats = try? JSONDecoder().decode(TunnelStats.self, from: data)
+        return stats != nil
     }
 
     func sendForDisplay(_ command: TunnelCommand) async {

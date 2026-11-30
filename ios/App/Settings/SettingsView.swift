@@ -254,6 +254,9 @@ struct FilterListsView: View {
         .onCanvas()
         .animation(.settle, value: lists.state)
         .navigationTitle("Filter lists")
+        // The sidebar keeps this screen alive, so it can be older than what is on disk:
+        // My rules, or the copy of this screen under Settings, may have saved since.
+        .onAppear { settings = ListSettings.load() }
         // The updater saved a corrected list type: show it, and keep the next save here
         // from writing the old type back.
         .onChange(of: lists.settingsRevision) { _, _ in settings = ListSettings.load() }
@@ -283,9 +286,15 @@ struct FilterListsView: View {
         }
     }
 
+    /// Saves what this screen edits, the switches and the added lists, onto what is on disk
+    /// now, so that rules saved by My rules since this screen loaded are not written back.
     private func save() {
+        var current = ListSettings.load()
+        current.disabledDefaults = settings.disabledDefaults
+        current.custom = settings.custom
         do {
-            try settings.save()
+            try current.save()
+            settings = current
             saveError = nil
             lists.settingsChanged()
         } catch {
@@ -349,6 +358,8 @@ struct MyRulesView: View {
     @State private var text = ListSettings.load().myRules
     @State private var saved = true
     @State private var saveError: String?
+    /// True while `text` is being replaced by what is on disk, which is not an edit.
+    @State private var reloading = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -362,7 +373,9 @@ struct MyRulesView: View {
                 .scrollContentBackground(.hidden)
                 .padding(10)
                 .background(Palette.card, in: .rect(cornerRadius: 18))
-                .onChange(of: text) { _, _ in saved = false }
+                .onChange(of: text) { _, _ in
+                    if reloading { reloading = false } else { saved = false }
+                }
             StatusLine(text: status, tone: saveError != nil || lists.state.isFailure ? .failure : .plain)
                 .padding(.horizontal, 4)
         }
@@ -372,6 +385,16 @@ struct MyRulesView: View {
         .frame(maxWidth: .infinity)
         .background { CanvasBackground() }
         .navigationTitle("My rules")
+        // The sidebar keeps this screen alive; rules without unsaved edits are shown as
+        // they are on disk now.
+        .onAppear {
+            guard saved else { return }
+            let stored = ListSettings.load().myRules
+            if stored != text {
+                reloading = true
+                text = stored
+            }
+        }
         .toolbar {
             Button(saved && lists.pendingSettingsChange ? "Retry" : "Save") {
                 var settings = ListSettings.load()

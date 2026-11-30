@@ -99,6 +99,9 @@ struct ReportView: View {
         }
         .onCanvas()
         .navigationTitle("Report a problem")
+        // The sidebar keeps this screen alive; the token may have been saved or removed in
+        // the copy of it under Settings.
+        .onAppear { hasToken = ReportToken.load() != nil }
         .navigationBarTitleDisplayMode(.inline)
     }
 

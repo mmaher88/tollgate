@@ -13,6 +13,8 @@ enum HomeRoute: Hashable {
 struct HomeView: View {
     @EnvironmentObject private var tunnel: TunnelController
     @EnvironmentObject private var lists: ListUpdater
+    @EnvironmentObject private var certificate: CertificateManager
+    @Environment(FilteringModel.self) private var filtering
     @Environment(BlockPulse.self) private var pulse
     @Environment(AppRouter.self) private var router
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -70,6 +72,16 @@ struct HomeView: View {
             .toolbarTitleDisplayMode(.inline)
             .toolbar { toolbarItems }
             .minimizesNavigationBarOnScroll()
+            // At launch, and again whenever Home comes back into sight: a tunnel
+            // configuration or a certificate that could not be loaded is tried again, and
+            // changes to the lists made in Settings and not applied there are applied.
+            .task {
+                await tunnel.load()
+                await certificate.prepare()
+                filtering.enforceTrust()
+                AppModel.shared.startRefreshIfNeeded()
+                await tunnel.applyPendingListUpdate()
+            }
             .navigationDestination(for: HomeRoute.self) { route in
                 switch route {
                 case .diagnostics:

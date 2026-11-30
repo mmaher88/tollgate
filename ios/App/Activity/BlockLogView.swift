@@ -141,7 +141,7 @@ struct BlockLogView: View {
                         events = []
                     }
                 }
-                .disabled(tunnel.status != .connected || events.isEmpty)
+                .disabled(tunnel.status != .connected)
             }
             .task(id: tunnel.status) {
                 while tunnel.status == .connected, !Task.isCancelled {

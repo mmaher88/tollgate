@@ -3,8 +3,10 @@ import SwiftUI
 
 /// The frame of the app: three tabs, which become a bar at the top or a sidebar where there
 /// is room, with the places inside Settings listed in the sidebar as well. It also keeps
-/// the app's picture of the world current while it is in front: the tunnel's counters, the
-/// trust in the certificate, the age of the lists.
+/// the app's picture of the world current while it is in front, whichever tab is showing:
+/// the tunnel's counters, the trust in the certificate, the age of the lists. What has to
+/// happen at launch happens when Home comes into sight (see `HomeView`), which it does at
+/// launch.
 struct RootView: View {
     @EnvironmentObject private var tunnel: TunnelController
     @EnvironmentObject private var lists: ListUpdater
@@ -28,6 +30,8 @@ struct RootView: View {
                 SettingsView()
             }
 
+            // The sections are the sidebar's. A window too narrow for a sidebar has none, and
+            // reaches these places through Settings.
             TabSection("Blocking") {
                 Tab("Filter Lists", systemImage: "checklist", value: AppRouter.Tab.filterLists) {
                     NavigationStack { FilterListsView() }
@@ -37,6 +41,7 @@ struct RootView: View {
                 }
             }
             .defaultVisibility(.hidden, for: .tabBar)
+            .hidden(sizeClass == .compact)
 
             TabSection("Exceptions") {
                 Tab("Allowed Sites", systemImage: "checkmark.shield", value: AppRouter.Tab.allowedSites) {
@@ -50,6 +55,7 @@ struct RootView: View {
                 }
             }
             .defaultVisibility(.hidden, for: .tabBar)
+            .hidden(sizeClass == .compact)
 
             TabSection("Support") {
                 Tab("Diagnostics", systemImage: "waveform.path.ecg", value: AppRouter.Tab.diagnostics) {
@@ -60,6 +66,7 @@ struct RootView: View {
                 }
             }
             .defaultVisibility(.hidden, for: .tabBar)
+            .hidden(sizeClass == .compact)
         }
         .tabViewStyle(.sidebarAdaptable)
         .tabBarMinimizeBehavior(.onScrollDown)
@@ -70,13 +77,6 @@ struct RootView: View {
         // too narrow for a sidebar; Settings leads to all of them.
         .onChange(of: sizeClass) { _, sizeClass in
             if sizeClass == .compact, router.tab.sidebarOnly { router.tab = .settings }
-        }
-        .task {
-            await tunnel.load()
-            await certificate.prepare()
-            filtering.enforceTrust()
-            updateListsIfMissing()
-            await tunnel.applyPendingListUpdate()
         }
         .task(id: tunnel.status) {
             if tunnel.status == .connected {
@@ -91,8 +91,9 @@ struct RootView: View {
         .task(id: Watch(connected: tunnel.status == .connected, active: scenePhase == .active)) {
             guard scenePhase == .active else { return }
             while tunnel.status == .connected, !Task.isCancelled {
-                await tunnel.refreshStats()
-                pulse.record(tunnel.stats)
+                // Only an answer is a reading: counters left over from before a gap would
+                // make everything blocked meanwhile look like one moment's work.
+                if await tunnel.refreshStats() { pulse.record(tunnel.stats) }
                 try? await Task.sleep(nanoseconds: 2_000_000_000)
             }
         }

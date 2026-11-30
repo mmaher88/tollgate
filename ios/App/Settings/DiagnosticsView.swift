@@ -6,6 +6,7 @@ import SwiftUI
 /// Reached from Home and from Settings; "Report a problem" is at the bottom.
 struct DiagnosticsView: View {
     @EnvironmentObject private var tunnel: TunnelController
+    @Environment(\.scenePhase) private var scenePhase
     @State private var heartbeat: TunnelHeartbeat?
 
     var body: some View {
@@ -75,9 +76,19 @@ struct DiagnosticsView: View {
         .monospacedDigit()
         .navigationTitle("Diagnostics")
         .navigationBarTitleDisplayMode(.inline)
+        // The tunnel's heartbeat file, read at every change of status, whenever the app
+        // comes to the front, and every two seconds while the tunnel runs: a tunnel
+        // restarted while the app was suspended may report the same status before and after.
         .task(id: tunnel.status) {
             heartbeat = TunnelHeartbeat.read()
             await tunnel.refreshStats()
+            while tunnel.status == .connected, !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                heartbeat = TunnelHeartbeat.read()
+            }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { heartbeat = TunnelHeartbeat.read() }
         }
     }
 }

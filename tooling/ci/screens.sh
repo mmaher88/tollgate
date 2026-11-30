@@ -73,6 +73,23 @@ xcrun simctl status_bar "$UDID" override --time "9:41" --batteryState charged --
     --wifiBars 3 --cellularBars 4 2>/dev/null || true
 echo "the simulator is up at $(date -u +%T)"
 
+# The app is started once on its own first, with what it writes to its console kept: a
+# crash at launch says why there, and a walk of an app that will not start says nothing.
+APP="$(find "$DERIVED/Build/Products" -maxdepth 2 -name Tollgate.app | head -n 1)"
+xcrun simctl install "$UDID" "$APP"
+xcrun simctl launch --console-pty "$UDID" "$TOLLGATE_BUNDLE_ID" -demo protected -demoStill YES \
+    > "$OUT/launch.log" 2>&1 &
+LAUNCH=$!
+sleep 20
+if kill -0 "$LAUNCH" 2>/dev/null; then
+    echo "the app is still running twenty seconds after its launch"
+    xcrun simctl terminate "$UDID" "$TOLLGATE_BUNDLE_ID" || true
+else
+    echo "::error::the app did not stay up for twenty seconds; its console and crash report follow"
+    tail -n 60 "$OUT/launch.log" || true
+fi
+wait "$LAUNCH" 2>/dev/null || true
+
 walk() { # walk <light|dark>
     local appearance="$1" folder="$DEVICE-$1"
     xcrun simctl ui "$UDID" appearance "$appearance"
@@ -101,6 +118,18 @@ walk() { # walk <light|dark>
 walk dark
 walk light
 xcrun simctl shutdown "$UDID" || true
+
+# Crash reports of the app from this run, if any.
+mkdir -p "$OUT/crashes"
+find "$HOME/Library/Logs/DiagnosticReports" -name 'Tollgate*' -newer "$OUT/build.log" \
+    -exec cp {} "$OUT/crashes/" \; 2>/dev/null || true
+for report in "$OUT/crashes"/*; do
+    [ -f "$report" ] || continue
+    echo "== crash report $(basename "$report")"
+    head -c 6000 "$report" || true
+    echo
+done
+rmdir "$OUT/crashes" 2>/dev/null || true
 
 rm -rf "$OUT/raw"
 count="$(find "$OUT" -name '*.jpg' | wc -l | tr -d ' ')"
