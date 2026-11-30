@@ -21,16 +21,13 @@ struct Aurora: View {
     }
 }
 
-/// One frame of the aurora: a four by four mesh whose inner points wander.
-private struct AuroraMesh: View, Animatable {
-    var time: Double
+/// One frame of the aurora: a four by four mesh whose inner points wander. Of its
+/// properties only `energy` is animated: the others say when and where, not how much.
+@Animatable
+private struct AuroraMesh: View {
+    @AnimatableIgnored var time: Double
     var energy: Double
-    var dark: Bool
-
-    var animatableData: Double {
-        get { energy }
-        set { energy = newValue }
-    }
+    @AnimatableIgnored var dark: Bool
 
     var body: some View {
         MeshGradient(width: 4, height: 4, points: points, colors: colors)

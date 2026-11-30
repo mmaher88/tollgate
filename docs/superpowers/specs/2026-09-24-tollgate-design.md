@@ -1567,3 +1567,82 @@ the app measured either. Where this section disagrees with earlier sections, it 
   `googlevideo.com` on YouTube's site in a browser, which would be lost, and none that
   apply inside the YouTube apps), or dropping connections at a wake only after a long
   sleep.
+
+## The interface, rebuilt (2026-11-30)
+
+The owner asked for an interface that is impressive to look at, that uses what iOS 27 and
+SwiftUI offer, and that works on an iPad too. The interface until now was three lists.
+What the screens do is unchanged; this section is about how they look, where things
+live, and how a change to them is checked without a Mac. Where it disagrees with the
+App section above, it wins.
+
+- **One idea.** The app is its icon, alive. Home stands on an aurora in the icon's
+  colours, drawn as a mesh gradient whose points wander. On it is the icon's shield:
+  three shields, the outer one of Liquid Glass over the aurora, around a core that is lit
+  while protection is on. The state of the app is told by light: with protection on the
+  aurora is teal and the core glows; with it off the aurora is slate and the core is
+  dark; while protection starts or stops a light runs round the core. Every block the
+  app sees while it is open sends a ring out from the shield.
+- **Home** has the shield, a sentence about the state, and one button that turns
+  protection on and off. Under them, on glass tiles: everything blocked since the tunnel
+  started, with a meter of the last two minutes; domains and requests blocked, each with
+  its share of all lookups or requests; pages cleaned; connections filtered against
+  passed through, as a ring; the same for the bytes carried; the three steps filtering
+  stands on (filter lists, certificate, HTTPS filtering), each with a check mark when
+  done and with what to do when not, which is everything the Setup section did; and the
+  tunnel's memory and processor time, which leads to Diagnostics. The counters are
+  hidden while the tunnel is off. Home always shows light text on the aurora, in the
+  light appearance too, where the aurora is the icon's daytime field.
+- **The numbers are the tunnel's.** A total counts from when the tunnel process
+  started, and says so ("since 9:41"). The only figure the app makes itself is the meter:
+  the difference between one reading of the counters and the next, two seconds apart,
+  kept for two minutes while the app is open (`BlockPulse`). It starts empty at every
+  launch, and a reading after a gap, or from another tunnel process, is not counted.
+  Nothing is stored and no history is invented.
+- **Activity** has a chart of when the listed blocks happened, domains under requests.
+  A block opens as a sheet with all of it and the actions the dialog had (never block
+  the host, allow everything on the page, copy); the same actions are on a long press,
+  and allow and copy on a swipe.
+- **Settings** has the rows of the Settings app and a Support section. Diagnostics is a
+  screen of its own, reached from Home and from Settings, and "Report a problem" is at
+  its bottom and in Settings.
+- **iPad.** The app is for both device families. The tabs are a `TabView` in the
+  sidebar-adaptable style: a bar at the bottom of an iPhone, a bar at the top of an iPad
+  that turns into a sidebar. The sidebar also lists the places inside Settings (filter
+  lists, my rules, allowed sites, never filtered, learned pins, diagnostics, report), each
+  as a tab hidden from the tab bar. Home arranges itself by the width it gets: under 700
+  points one column; from 700 the shield beside its words and four tiles to a row; from
+  1,000 the shield in a column of its own that stays put while the tiles scroll.
+- **Above the tab bar**, on every tab but Home, an accessory shows the state of
+  protection and the count, or what the app is busy with (an update of the lists, a
+  restart after a change in Settings), and while protection is off the button that turns
+  it on. It cannot turn protection off: a stray touch near the tab bar should not.
+- **Where the logic went.** Turning HTTPS filtering off when iOS does not trust the
+  certificate was code of the Home screen; it is `FilteringModel`, owned by `AppModel`.
+  Loading the tunnel's configuration, checking trust, refreshing the lists and reading
+  the counters were tasks of the Home screen, which stopped when another tab was
+  selected; they are `RootView`'s, and run on every tab. The counters are read every
+  two seconds only while the app is in front, not while it finishes work in the
+  background.
+- **System versions.** The app's deployment target is iOS 26, where Liquid Glass came
+  from; the tunnel's stays iOS 17, and nothing about how the tunnel is built changes.
+  What iOS 27 added is used behind availability checks (the navigation bar that
+  minimizes on scroll; taking the accessory away on Home needs 26.1). iPadOS 27 does
+  not run on the iPads with an A12 chip, which iPadOS 26 does, so 26 keeps those.
+- **Motion.** Everything that moves on its own (the aurora, the breathing light, the
+  glint, the running light) stands still with Reduce Motion, in Low Power Mode and in a
+  demo run that asks for it. Changes of state animate either way.
+- **Seeing it without a Mac.** Swift is compiled only in CI and the simulator has no
+  packet tunnel. `Demo`, in debug builds for the simulator only, puts a `DemoTunnel` in
+  the tunnel's place: launched with `-demo protected`, `off` or `setup`, the status
+  changes the way the real one does and the app's commands are answered in the tunnel's
+  own formats, so the code that reads the answers is the code that runs on a phone. The
+  `screens` workflow builds the core for the simulator and runs a UI test
+  (`ios/Screens`) that walks through every screen on an iPhone and an iPad, light and
+  dark, and keeps a picture of each. Every hook is inside `#if DEBUG`; a build for a
+  device contains none of it.
+- **Limits.** The pictures show still screens: what moves (the aurora, the transitions,
+  the rings) was written from the documentation and has been seen by nobody before the
+  owner's phone. The iOS 26 paths behind the availability checks are not run by CI,
+  whose simulators are iOS 27. The demo's numbers are invented and say nothing about
+  the tunnel.

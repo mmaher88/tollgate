@@ -7,7 +7,8 @@ extension EnvironmentValues {
     @Entry var stillness = false
 }
 
-/// Whether decorative, repeating motion may run here: not with Reduce Motion, and not in a
+/// Whether decorative, repeating motion may run here: not with Reduce Motion, not in Low
+/// Power Mode, where an aurora drifting under glass is not worth its battery, and not in a
 /// run that asked for stillness. Changes of state (protection going on, a number counting
 /// up) animate either way.
 @propertyWrapper
@@ -17,7 +18,9 @@ struct MotionAllowed: DynamicProperty {
 
     init() {}
 
-    var wrappedValue: Bool { !reduceMotion && !stillness }
+    var wrappedValue: Bool {
+        !reduceMotion && !stillness && !ProcessInfo.processInfo.isLowPowerModeEnabled
+    }
 }
 
 extension Animation {

@@ -278,9 +278,10 @@ private struct ActivityChart: View {
         let first = oldest / length
         let count = Int(now / length - first) + 1
         var bins = (0..<count).map { index in
-            let start = (first + UInt64(index)) * length
-            return Bin(start: Date(timeIntervalSince1970: TimeInterval(start)),
-                       end: Date(timeIntervalSince1970: TimeInterval(start + length)),
+            // A bar takes four fifths of its bin, so that neighbours do not touch.
+            let start = TimeInterval((first + UInt64(index)) * length)
+            return Bin(start: Date(timeIntervalSince1970: start + TimeInterval(length) * 0.1),
+                       end: Date(timeIntervalSince1970: start + TimeInterval(length) * 0.9),
                        domains: 0, requests: 0)
         }
         for event in events {
@@ -313,14 +314,14 @@ private struct ActivityChart: View {
             }
             Chart(bars) { bin in
                 if bin.domains > 0 {
-                    BarMark(xStart: .value("From", bin.start), xEnd: .value("To", bin.end),
-                            yStart: .value("Blocked", 0), yEnd: .value("Blocked", bin.domains))
+                    RectangleMark(xStart: .value("From", bin.start), xEnd: .value("To", bin.end),
+                                  yStart: .value("Blocked", 0), yEnd: .value("Blocked", bin.domains))
                         .foregroundStyle(Palette.domains.gradient)
                         .cornerRadius(2)
                 }
                 if bin.requests > 0 {
-                    BarMark(xStart: .value("From", bin.start), xEnd: .value("To", bin.end),
-                            yStart: .value("Blocked", bin.domains), yEnd: .value("Blocked", bin.domains + bin.requests))
+                    RectangleMark(xStart: .value("From", bin.start), xEnd: .value("To", bin.end),
+                                  yStart: .value("Blocked", bin.domains), yEnd: .value("Blocked", bin.domains + bin.requests))
                         .foregroundStyle(Palette.requests.gradient)
                         .cornerRadius(2)
                 }

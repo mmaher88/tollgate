@@ -15,6 +15,7 @@ struct HomeView: View {
     @EnvironmentObject private var lists: ListUpdater
     @Environment(BlockPulse.self) private var pulse
     @Environment(AppRouter.self) private var router
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @AppStorage(ConnectivityAssist.noticeDismissedKey) private var connectivityAssistNoticeDismissed = false
     @Namespace private var namespace
     /// The width the screen has to lay itself out in; 0 until it is known.
@@ -94,7 +95,8 @@ struct HomeView: View {
                 VStack(spacing: 26) {
                     HomeHero(arrangement: .stacked, shieldWidth: 184)
                         .padding(.top, 14)
-                    board(columns: 2)
+                    // At the largest text sizes a tile needs the whole width.
+                    board(columns: dynamicTypeSize.isAccessibilitySize ? 1 : 2)
                 }
                 .padding(.horizontal, 16)
                 .padding(.bottom, 28)
@@ -172,7 +174,7 @@ struct HomeView: View {
         .animation(.settle, value: connectivityAssistNoticeDismissed)
     }
 
-    /// The counters, two to a row or four.
+    /// The counters: four to a row, two, or one.
     private func counters(_ stats: TunnelStats, columns: Int) -> some View {
         Grid(horizontalSpacing: TileMetrics.spacing, verticalSpacing: TileMetrics.spacing) {
             if columns >= 4 {
@@ -186,7 +188,7 @@ struct HomeView: View {
                     ConnectionsTile(stats: stats)
                     DataTile(stats: stats).gridCellColumns(2)
                 }
-            } else {
+            } else if columns >= 2 {
                 GridRow {
                     BlockedTile(stats: stats, pulse: pulse).gridCellColumns(2)
                 }
@@ -201,6 +203,13 @@ struct HomeView: View {
                 GridRow {
                     DataTile(stats: stats).gridCellColumns(2)
                 }
+            } else {
+                GridRow { BlockedTile(stats: stats, pulse: pulse) }
+                GridRow { domainsTile(stats) }
+                GridRow { requestsTile(stats) }
+                GridRow { pagesTile(stats) }
+                GridRow { ConnectionsTile(stats: stats) }
+                GridRow { DataTile(stats: stats) }
             }
         }
     }
