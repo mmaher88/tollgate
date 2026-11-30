@@ -94,7 +94,12 @@ struct RootView: View {
         .tabViewStyle(.sidebarAdaptable)
         .tabViewCustomization($customization)
         .tabBarMinimizeBehavior(.onScrollDown)
-        .protectionAccessory(shown: router.tab != .home)
+        // A tab bar at the bottom is as wide as the accessory above it, and a short capsule
+        // without one. Taken away on Home, the accessory made the bar change its width at
+        // every change of tab to or from Home, in the middle of the bar's own animation.
+        // So with the bar at the bottom it stays on every tab. With the bar at the top
+        // nothing of the bar depends on it, and Home, which says all of it, does without.
+        .protectionAccessory(shown: !hasSidebar || router.tab != .home)
         // The frame's own tint; every tab's screens have the app's (see `Palette.chrome`).
         .tint(hasSidebar ? Palette.chrome : Palette.accent)
         .environment(router)

@@ -1646,10 +1646,18 @@ App section above, it wins.
   `ArrangementView`, which iOS 27.1 has for laying two views out around the fold, was
   looked at and left alone: the fold cannot be bent in CI, so nothing built on it could
   have been seen.
-- **Above the tab bar**, on every tab but Home, an accessory shows the state of
+- **Above the tab bar** an accessory shows the state of
   protection and the count, or what the app is busy with (an update of the lists, a
   restart after a change in Settings), and while protection is off the button that turns
   it on. It cannot turn protection off: a stray touch near the tab bar should not.
+  At first Home went without it, since the shield says the same. But a tab bar at the
+  bottom is as wide as the accessory above it and a short capsule without one, so the
+  bar changed its width at every change of tab to or from Home, in the middle of its
+  own animation, which the owner saw as a hiccup. With the bar at the bottom the
+  accessory is now on every tab: a frame that keeps its shape is worth a word said
+  twice. On Home it has the aurora behind its glass and light words in either
+  appearance. An iPad, whose tab bar is at the top and depends on nothing, still shows
+  it on every tab but Home.
 - **Where the logic went.** Turning HTTPS filtering off when iOS does not trust the
   certificate was code of the Home screen; it is `FilteringModel`, owned by `AppModel`.
   Loading the tunnel's configuration, preparing the certificate and applying list
