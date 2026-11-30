@@ -166,8 +166,9 @@ walk() { # walk <light|dark>
     xcrun simctl ui "$UDID" appearance "$appearance"
     mkdir -p "$OUT/$folder"
     shopt -s nullglob
-    # Twice at most: now and then the simulator does not start the app for the test at
-    # all, and a walk that could not take its first step has left nothing.
+    # Twice at most: now and then the simulator does not start the app for the test, or
+    # does not stop it, and the walk ends where that happened. A walk that reached its end
+    # has written its notes.
     for attempt in 1 2; do
         rm -rf "$OUT/raw/$folder" "$OUT/raw/$folder.xcresult"
         mkdir -p "$OUT/raw/$folder"
@@ -182,8 +183,8 @@ walk() { # walk <light|dark>
             cp "$HOME/tollgate-screens/$folder"/* "$OUT/raw/$folder/"
             found=("$OUT/raw/$folder"/*.png)
         fi
-        [ "${#found[@]}" -gt 0 ] && break
-        echo "the walk left no pictures (attempt $attempt)"
+        [ -f "$OUT/raw/$folder/notes.txt" ] && break
+        echo "the walk did not reach its end (attempt $attempt, ${#found[@]} pictures)"
         grep -E "error:" "$OUT/test-$folder.log" | head -n 5 || true
     done
     for png in "$OUT/raw/$folder"/*.png; do
@@ -193,9 +194,8 @@ walk() { # walk <light|dark>
     [ -f "$OUT/raw/$folder/notes.txt" ] && cp "$OUT/raw/$folder/notes.txt" "$OUT/$folder/notes.txt"
     echo "== $folder: $(ls "$OUT/$folder" | wc -l | tr -d ' ') files at $(date -u +%T)"
     cat "$OUT/$folder/notes.txt" 2>/dev/null || echo "(no notes: the walk did not finish)"
-    # An appearance without pictures fails the run, once everything has been collected.
-    local taken=("$OUT/$folder"/*.jpg)
-    [ "${#taken[@]}" -gt 0 ] || MISSING="$MISSING $folder"
+    # A walk that did not reach its end fails the run, once everything has been collected.
+    [ -f "$OUT/$folder/notes.txt" ] || MISSING="$MISSING $folder"
 }
 
 MISSING=""
@@ -209,4 +209,4 @@ crashes
 rm -rf "$OUT/raw"
 count="$(find "$OUT" -name '*.jpg' | wc -l | tr -d ' ')"
 echo "$count pictures in $OUT"
-[ -z "$MISSING" ] || { echo "::error::the walk took no pictures of:$MISSING"; exit 1; }
+[ -z "$MISSING" ] || { echo "::error::the walk did not reach its end in:$MISSING"; exit 1; }

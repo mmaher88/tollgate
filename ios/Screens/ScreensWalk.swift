@@ -56,9 +56,10 @@ final class ScreensWalk: XCTestCase {
         }
         walk.scroll()
         walk.shot("activity-2")
-        walk.tapAt(x: 0.5, y: 0.5)
-        walk.shot("activity-detail")
-        walk.open("Done")
+        if walk.openBlock() {
+            walk.shot("activity-detail")
+            walk.open("Done")
+        }
 
         walk.tab("Settings")
         walk.shot("settings")
@@ -269,10 +270,20 @@ private final class Walk {
         return false
     }
 
-    /// Taps a point of the screen, given as fractions of its width and height.
-    func tapAt(x: CGFloat, y: CGFloat) {
-        app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y)).tap()
-        pause(0.8)
+    /// Taps a block in Activity's list: the first row in sight that names a time, which
+    /// the rows of the list do and nothing else that can be tapped does.
+    func openBlock() -> Bool {
+        let rows = app.buttons.matching(NSPredicate(format: "label CONTAINS ' AM' OR label CONTAINS ' PM'"))
+        for index in 0..<min(rows.count, 12) {
+            let row = rows.element(boundBy: index)
+            if row.isHittable {
+                row.tap()
+                pause(0.8)
+                return true
+            }
+        }
+        note("no block in sight to open")
+        return false
     }
 
     func back() {

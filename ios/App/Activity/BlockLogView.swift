@@ -324,7 +324,10 @@ private struct EventRow: View {
             }
             Spacer(minLength: 0)
         }
-        .contentShape(Rectangle())
+        // A touch counts in the room the list leaves above and below the row as well: a
+        // plain button takes touches only where its label is, and a quarter of the height
+        // from one row to the next was nobody's.
+        .contentShape(Rectangle().inset(by: -12))
     }
 }
 
@@ -490,7 +493,8 @@ private struct MostBlocked: View {
                         }
                         .frame(height: 4)
                     }
-                    .contentShape(.rect)
+                    // Up to the middle of the gap to the next host.
+                    .contentShape(Rectangle().inset(by: -5))
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("\(entry.host), blocked \(entry.count) times")
