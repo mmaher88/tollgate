@@ -100,7 +100,8 @@ LAUNCH=$!
 sleep 12
 xcrun simctl io "$UDID" screenshot "$OUT/launch.png" > /dev/null 2>&1 || true
 PID="$(sed -n "s/^$TOLLGATE_BUNDLE_ID: \([0-9][0-9]*\).*/\1/p" "$OUT/launch.log" | head -n 1)"
-if ! kill -0 "$LAUNCH" 2>/dev/null || [ -z "$PID" ] || ! kill -0 "$PID" 2>/dev/null; then
+# (simctl itself does not stay: without a terminal it leaves once the app is started.)
+if [ -z "$PID" ] || ! kill -0 "$PID" 2>/dev/null; then
     echo "::error::the app did not stay up for twelve seconds; its console and its crash report follow"
     tail -n 60 "$OUT/launch.log" || true
     kill "$LAUNCH" 2>/dev/null || true

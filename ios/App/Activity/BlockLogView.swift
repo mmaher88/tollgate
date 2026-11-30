@@ -10,6 +10,9 @@ struct BlockLogView: View {
     @State private var events: [TunnelEvent] = []
     @State private var filter: Filter = .all
     @State private var search = ""
+    /// Whether the search field is in use; set when a host is chosen from the most blocked,
+    /// so that the field shows what the list has been narrowed to.
+    @State private var searching = false
     @State private var selected: Row?
     @State private var notice: Notice?
 
@@ -102,6 +105,10 @@ struct BlockLogView: View {
                     Section {
                         ActivityChart(events: visible)
                             .listRowInsets(EdgeInsets(top: 14, leading: 16, bottom: 14, trailing: 16))
+                        MostBlocked(events: visible) { host in
+                            search = host
+                            searching = true
+                        }
                     }
                     Section {
                         ForEach(listed) { row in
@@ -133,7 +140,7 @@ struct BlockLogView: View {
             .animation(.settle, value: notice)
             .navigationTitle("Activity")
             .minimizesNavigationBarOnScroll()
-            .searchable(text: $search, prompt: "Domain or address")
+            .searchable(text: $search, isPresented: $searching, prompt: "Domain or address")
             .sensoryFeedback(.selection, trigger: filter)
             .toolbar {
                 Button("Clear", systemImage: "trash") {
@@ -356,6 +363,76 @@ private struct ActivityChart: View {
         }
         .font(.caption)
         .foregroundStyle(.secondary)
+    }
+}
+
+// MARK: - Most blocked
+
+/// The hosts blocked most often among the listed blocks, each with a bar for its share of
+/// the first one's count. A tap on one searches the list for it.
+private struct MostBlocked: View {
+    var events: [TunnelEvent]
+    var choose: (String) -> Void
+
+    private struct Entry: Identifiable {
+        var host: String
+        var count: Int
+        var kind: TunnelEvent.Kind
+        var id: String { host }
+    }
+
+    /// The four hosts with the most blocks; among equals, the one in the alphabet first, so
+    /// that the order does not change from one reading of the blocks to the next.
+    private var entries: [Entry] {
+        var counts: [String: Entry] = [:]
+        for event in events {
+            counts[event.host, default: Entry(host: event.host, count: 0, kind: event.kind)].count += 1
+        }
+        return counts.values
+            .sorted { ($0.count, $1.host) > ($1.count, $0.host) }
+            .prefix(4)
+            .map { $0 }
+    }
+
+    var body: some View {
+        let top = entries
+        let most = max(top.first?.count ?? 1, 1)
+        if top.count > 1 {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Most blocked")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                ForEach(top) { entry in
+                    Button {
+                        choose(entry.host)
+                    } label: {
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack(alignment: .firstTextBaseline) {
+                                Text(entry.host)
+                                    .font(.subheadline)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                                Spacer(minLength: 8)
+                                Text(entry.count, format: .number)
+                                    .font(.subheadline.weight(.semibold))
+                                    .monospacedDigit()
+                            }
+                            GeometryReader { geometry in
+                                Capsule()
+                                    .fill((entry.kind == .dns ? Palette.domains : Palette.requests).gradient)
+                                    .frame(width: max(4, geometry.size.width * CGFloat(entry.count) / CGFloat(most)))
+                            }
+                            .frame(height: 4)
+                        }
+                        .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("\(entry.host), blocked \(entry.count) times")
+                    .accessibilityHint("Shows its blocks")
+                }
+            }
+            .padding(.vertical, 4)
+        }
     }
 }
 
