@@ -32,6 +32,7 @@ struct HomeView: View {
     }
 
     private var arrangement: Arrangement {
+        if Probe.without("wide") { return .column }
         if width >= 1000 { return .sideBySide }
         if width >= 700 { return .banner }
         return .column
@@ -48,8 +49,8 @@ struct HomeView: View {
     }
 
     var body: some View {
-        @Bindable var router = router
-        NavigationStack(path: $router.homePath) {
+        let _ = Self.traceChanges()
+        stack {
             Group {
                 // Nothing is laid out before the width is known, so that an iPad does not
                 // show the iPhone's column for one frame.
@@ -61,36 +62,58 @@ struct HomeView: View {
             .onGeometryChange(for: CGFloat.self) { proxy in
                 proxy.size.width
             } action: { newWidth in
+                Probe.log("Home is \(newWidth) wide, was \(width)")
                 width = newWidth
             }
             .background {
-                Aurora(energy: energy)
-                    .animation(.smooth(duration: 1.4), value: energy)
-                    .ignoresSafeArea()
+                if Probe.without("aurora") {
+                    Color.black.ignoresSafeArea()
+                } else {
+                    Aurora(energy: energy)
+                        .animation(.smooth(duration: 1.4), value: energy)
+                        .ignoresSafeArea()
+                }
             }
             .navigationTitle("Home")
             .toolbarTitleDisplayMode(.inline)
             .toolbar { toolbarItems }
             // The bar, and the status bar with it, stand on the aurora like everything else
             // on this screen: light on dark in either appearance.
-            .toolbarColorScheme(.dark, for: .navigationBar)
+            .unless("barscheme") { $0.toolbarColorScheme(.dark, for: .navigationBar) }
             // At launch, and again whenever Home comes back into sight: a tunnel
             // configuration or a certificate that could not be loaded is tried again, and
             // changes to the lists made in Settings and not applied there are applied.
-            .task {
-                await tunnel.load()
-                await certificate.prepare()
-                filtering.enforceTrust()
-                AppModel.shared.startRefreshIfNeeded()
-                await tunnel.applyPendingListUpdate()
-            }
-            .navigationDestination(for: HomeRoute.self) { route in
-                switch route {
-                case .diagnostics:
-                    DiagnosticsView()
-                        .navigationTransition(.zoom(sourceID: HomeRoute.diagnostics, in: namespace))
+            .unless("hometask") {
+                $0.task {
+                    Probe.log("Home's task starts")
+                    await tunnel.load()
+                    await certificate.prepare()
+                    filtering.enforceTrust()
+                    AppModel.shared.startRefreshIfNeeded()
+                    await tunnel.applyPendingListUpdate()
+                    Probe.log("Home's task is done")
                 }
             }
+            .unless("destination") {
+                $0.navigationDestination(for: HomeRoute.self) { route in
+                    switch route {
+                    case .diagnostics:
+                        DiagnosticsView()
+                            .unless("zoom") { $0.navigationTransition(.zoom(sourceID: HomeRoute.diagnostics, in: namespace)) }
+                    }
+                }
+            }
+        }
+    }
+
+    /// The navigation stack of this tab, its path kept by the router.
+    @ViewBuilder
+    private func stack<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        @Bindable var router = router
+        if Probe.without("path") {
+            NavigationStack { content() }
+        } else {
+            NavigationStack(path: $router.homePath) { content() }
         }
     }
 
@@ -145,9 +168,11 @@ struct HomeView: View {
             }
         case .sideBySide:
             HStack(spacing: 0) {
-                HomeHero(arrangement: .stacked, shieldWidth: 250)
-                    .frame(width: min(440, width * 0.36))
-                    .frame(maxHeight: .infinity)
+                if !Probe.without("hero") {
+                    HomeHero(arrangement: .stacked, shieldWidth: 250)
+                        .frame(width: min(440, width * 0.36))
+                        .frame(maxHeight: .infinity)
+                }
                 ScrollView {
                     board(columns: width * 0.64 >= 760 ? 4 : 2)
                         .padding(.trailing, 28)
@@ -163,26 +188,28 @@ struct HomeView: View {
     private func board(columns: Int) -> some View {
         GlassEffectContainer(spacing: 6) {
             VStack(spacing: TileMetrics.spacing) {
-                if let error = tunnel.lastError {
-                    NoticeTile(systemImage: "exclamationmark.octagon.fill", color: Palette.requests,
-                               title: "", message: error) { EmptyView() }
-                }
-                if ConnectivityAssist.isAvailable, !connectivityAssistNoticeDismissed {
-                    connectivityAssistNotice
-                }
-                if tunnel.status == .connected {
-                    counters(tunnel.stats ?? TunnelStats(), columns: columns)
-                }
-                if columns >= 4 {
-                    HStack(alignment: .top, spacing: TileMetrics.spacing) {
+                if !Probe.without("board") {
+                    if let error = tunnel.lastError {
+                        NoticeTile(systemImage: "exclamationmark.octagon.fill", color: Palette.requests,
+                                   title: "", message: error) { EmptyView() }
+                    }
+                    if ConnectivityAssist.isAvailable, !connectivityAssistNoticeDismissed {
+                        connectivityAssistNotice
+                    }
+                    if tunnel.status == .connected {
+                        counters(tunnel.stats ?? TunnelStats(), columns: columns)
+                    }
+                    if columns >= 4 {
+                        HStack(alignment: .top, spacing: TileMetrics.spacing) {
+                            FilteringCard()
+                            diagnosticsTile
+                                .frame(maxWidth: 300)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    } else {
                         FilteringCard()
                         diagnosticsTile
-                            .frame(maxWidth: 300)
-                            .fixedSize(horizontal: false, vertical: true)
                     }
-                } else {
-                    FilteringCard()
-                    diagnosticsTile
                 }
             }
         }
@@ -254,7 +281,7 @@ struct HomeView: View {
             TunnelTile(stats: tunnel.status == .connected ? tunnel.stats : nil)
         }
         .buttonStyle(.plain)
-        .matchedTransitionSource(id: HomeRoute.diagnostics, in: namespace)
+        .unless("zoom") { $0.matchedTransitionSource(id: HomeRoute.diagnostics, in: namespace) }
     }
 
     /// Asks the owner to turn off Connectivity Assist, which can retry a blocked connection
@@ -275,16 +302,18 @@ struct HomeView: View {
     @ToolbarContentBuilder
     private var toolbarItems: some ToolbarContent {
         // What the shield said, once the shield itself has scrolled away.
-        ToolbarItem(placement: .principal) {
-            HStack(spacing: 7) {
-                ShieldMark(state: summary.shield, size: 15)
-                Text(summary.title)
-                    .font(.headline)
+        if !Probe.without("principal") {
+            ToolbarItem(placement: .principal) {
+                HStack(spacing: 7) {
+                    ShieldMark(state: summary.shield, size: 15)
+                    Text(summary.title)
+                        .font(.headline)
+                }
+                .onAurora()
+                .opacity(barShowsSummary ? 1 : 0)
+                .animation(.easeInOut(duration: 0.2), value: barShowsSummary)
+                .accessibilityHidden(!barShowsSummary)
             }
-            .onAurora()
-            .opacity(barShowsSummary ? 1 : 0)
-            .animation(.easeInOut(duration: 0.2), value: barShowsSummary)
-            .accessibilityHidden(!barShowsSummary)
         }
         ToolbarItem(placement: .topBarTrailing) {
             Menu {
@@ -300,20 +329,6 @@ struct HomeView: View {
             } label: {
                 Label("More", systemImage: "ellipsis")
             }
-        }
-    }
-}
-
-extension View {
-    /// On iOS 27 the navigation bar steps back while the content scrolls down, and returns
-    /// when it scrolls up. For long lists. Not for Home, whose tiles would then run into
-    /// the status bar with nothing to soften the edge.
-    @ViewBuilder
-    func minimizesNavigationBarOnScroll() -> some View {
-        if #available(iOS 27, *) {
-            toolbarMinimizationBehavior(.onScrollDown, for: .navigationBar)
-        } else {
-            self
         }
     }
 }

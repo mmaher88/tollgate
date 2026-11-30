@@ -87,6 +87,30 @@ crashes() {
     rmdir "$OUT/crashes" 2>/dev/null || true
 }
 
+# Starts the app once more with further launch arguments and prints what its main thread is
+# doing ten seconds later: waiting, busy, or gone when the app has left.
+probe() { # probe <name> <launch arguments...>
+    local name="$1" launch pid state=gone
+    shift
+    xcrun simctl terminate "$UDID" "$TOLLGATE_BUNDLE_ID" > /dev/null 2>&1 || true
+    xcrun simctl launch --console-pty "$UDID" "$TOLLGATE_BUNDLE_ID" -demo protected -demoStill YES "$@" \
+        > "$OUT/probe-$name.log" 2>&1 &
+    launch=$!
+    sleep 10
+    pid="$(pgrep -n -f "/Tollgate.app/Tollgate" || true)"
+    if [ -n "$pid" ]; then
+        sudo sample "$pid" 2 -file "$OUT/probe-$name.txt" > /dev/null 2>&1 || true
+        state="$("$ROOT/tooling/ci/main-thread.py" "$OUT/probe-$name.txt")"
+        sudo rm -f "$OUT/probe-$name.txt"
+    fi
+    xcrun simctl terminate "$UDID" "$TOLLGATE_BUNDLE_ID" > /dev/null 2>&1 || true
+    kill "$launch" 2>/dev/null || true
+    wait "$launch" 2>/dev/null || true
+    # What the app said is only worth keeping when it left.
+    [ "$state" = gone ] || rm -f "$OUT/probe-$name.log"
+    echo "$state"
+}
+
 # The app is started once on its own first: a walk of an app that crashes at launch, or
 # that never gets round to drawing, takes a quarter of an hour to say nothing. What the app
 # writes to its console is kept, and after twelve seconds a picture of the screen and a
@@ -95,7 +119,7 @@ crashes() {
 APP="$(find "$DERIVED/Build/Products" -maxdepth 2 -name Tollgate.app | head -n 1)"
 xcrun simctl install "$UDID" "$APP"
 xcrun simctl launch --console-pty "$UDID" "$TOLLGATE_BUNDLE_ID" -demo protected -demoStill YES \
-    > "$OUT/launch.log" 2>&1 &
+    -demoTrace YES > "$OUT/launch.log" 2>&1 &
 LAUNCH=$!
 sleep 12
 xcrun simctl io "$UDID" screenshot "$OUT/launch.png" > /dev/null 2>&1 || true
@@ -128,6 +152,19 @@ if [ "$STATE" = busy ]; then
     "$ROOT/tooling/ci/main-thread.py" --show "$OUT/sample.txt"
     sips -s format jpeg -s formatOptions 80 -Z 1600 "$OUT/launch.png" --out "$OUT/launch.jpg" > /dev/null 2>&1 || true
     rm -f "$OUT/launch.png"
+    wait "$LAUNCH" 2>/dev/null || true
+    echo "== what the app said meanwhile, from the start"
+    head -n 150 "$OUT/launch.log" || true
+    # Kept short: an app going round in circles says the same thing many thousand times.
+    head -c 400000 "$OUT/launch.log" > "$OUT/launch.txt" && mv "$OUT/launch.txt" "$OUT/launch.log"
+    # The same launch with one part of the interface left out at a time (the app's Probe):
+    # the part without which the main thread comes to rest is the one the fault needs.
+    echo "== launched with one part of the interface left out"
+    PARTS="path tabbinding sections adaptable minimize accessory keeps commands principal zoom barscheme hometask destination aurora board hero wide"
+    for part in $PARTS; do
+        echo "without $part: $(probe "$part" -demoWithout "$part")"
+    done
+    echo "without all of them: $(probe all -demoWithout "${PARTS// /,}")"
     exit 1
 fi
 rm -f "$OUT/launch.png"

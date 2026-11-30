@@ -49,14 +49,16 @@ final class ScreensWalk: XCTestCase {
 
         walk.tab("Activity")
         walk.shot("activity")
+        // The control is the list's first row, and a row that has scrolled away is gone.
+        if walk.open("Domains") {
+            walk.shot("activity-domains")
+            walk.open("All")
+        }
         walk.scroll()
         walk.shot("activity-2")
         walk.tapAt(x: 0.5, y: 0.5)
         walk.shot("activity-detail")
         walk.open("Done")
-        if walk.open("Domains") {
-            walk.shot("activity-domains")
-        }
 
         walk.tab("Settings")
         walk.shot("settings")

@@ -36,12 +36,18 @@ final class AppRouter {
 
     var tab: Tab {
         get { selectedTab }
-        set { if newValue != selectedTab { selectedTab = newValue } }
+        set {
+            Probe.log("tab <- \(newValue), was \(selectedTab)")
+            if newValue != selectedTab { selectedTab = newValue }
+        }
     }
 
     var homePath: [HomeRoute] {
         get { pathOnHome }
-        set { if newValue != pathOnHome { pathOnHome = newValue } }
+        set {
+            Probe.log("path on Home <- \(newValue), was \(pathOnHome)")
+            if newValue != pathOnHome { pathOnHome = newValue }
+        }
     }
 
     private var selectedTab = Tab.home

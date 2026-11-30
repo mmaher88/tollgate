@@ -119,7 +119,9 @@ struct TollgateApp: App {
                 .environment(\.stillness, Self.still)
         }
         .commands {
-            ProtectionCommands(tunnel: AppModel.shared.tunnel, lists: AppModel.shared.lists)
+            if !Probe.without("commands") {
+                ProtectionCommands(tunnel: AppModel.shared.tunnel, lists: AppModel.shared.lists)
+            }
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .background { ListRefresh.schedule(at: AppModel.shared.lists.nextRefreshDate) }

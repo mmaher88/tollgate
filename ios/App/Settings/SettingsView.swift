@@ -563,6 +563,9 @@ struct PinsView: View {
             }
             if !pins.isEmpty {
                 Button("Forget all", systemImage: "trash", role: .destructive) { forget(pins.map(\.host)) }
+                    // The icon of a row takes the list's tint, and would be the one thing
+                    // here that is not red.
+                    .tint(.red)
             }
             if let error {
                 StatusLine(text: error, tone: .failure)

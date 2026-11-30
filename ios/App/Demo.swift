@@ -37,6 +37,16 @@ enum Demo {
     /// finds the app idle, and two pictures of one screen come out the same.
     static let still = isOn && UserDefaults.standard.bool(forKey: "demoStill")
 
+    /// Parts of the interface this run leaves out, to find which of them a fault needs:
+    /// `-demoWithout commands,sections`. Asked for through `Probe`.
+    static let without: Set<String> = isOn
+        ? Set((UserDefaults.standard.string(forKey: "demoWithout") ?? "").split(separator: ",").map(String.init))
+        : []
+
+    /// Whether the run says on its console what made its outermost views draw again:
+    /// `-demoTrace YES`.
+    static let trace = isOn && UserDefaults.standard.bool(forKey: "demoTrace")
+
     /// Set by "Install profile" in the setup scenario: the next trust check finds the
     /// certificate trusted, as it would after the owner went through Settings.
     @MainActor static var trustOnNextCheck = false
@@ -66,6 +76,9 @@ enum Demo {
         }
         try? config.save()
         try? lists.save()
+        // The notice about Connectivity Assist is one the owner answers once. The run with
+        // protection on shows Home as it is from then on, the others as it is before.
+        UserDefaults.standard.set(scenario == .protected, forKey: ConnectivityAssist.noticeDismissedKey)
         #endif
     }
 }
