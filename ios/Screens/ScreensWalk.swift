@@ -134,6 +134,18 @@ final class ScreensWalk: XCTestCase {
             walk.launch("off")
             walk.shot("landscape-off")
             XCUIDevice.shared.orientation = .portrait
+        } else {
+            // A large iPhone on its side is as wide as a small iPad.
+            XCUIDevice.shared.orientation = .landscapeLeft
+            walk.launch("protected")
+            walk.shot("landscape-home")
+            walk.scroll()
+            walk.shot("landscape-home-2")
+            walk.tab("Activity")
+            walk.shot("landscape-activity")
+            walk.tab("Settings")
+            walk.shot("landscape-settings")
+            XCUIDevice.shared.orientation = .portrait
         }
     }
 }

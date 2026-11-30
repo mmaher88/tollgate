@@ -78,42 +78,47 @@ struct BlockLogView: View {
             let listed = rows(of: visible)
             ZStack {
                 WidthProbe(width: $width)
-                if width >= Self.twoPanes {
+                if width > 0 {
+                    // One list in either arrangement, so that it keeps its place when the
+                    // window passes the width at which the arrangement changes (a sidebar
+                    // shown, an iPad turned).
+                    let wide = width >= Self.twoPanes
                     HStack(alignment: .top, spacing: 0) {
-                        summaryPane(visible)
-                            .frame(width: min(440, (width * 0.4).rounded()))
-                        List { blocks(listed) }
-                            .scrollContentBackground(.hidden)
-                    }
-                } else if width > 0 {
-                    List {
-                        Section {
-                            filterPicker
-                                .listRowBackground(Color.clear)
-                                .listRowInsets(EdgeInsets())
+                        if wide {
+                            summaryPane(visible)
+                                .frame(width: min(440, (width * 0.4).rounded()))
                         }
-                        .listSectionSpacing(.compact)
+                        List {
+                            if !wide {
+                                Section {
+                                    filterPicker
+                                        .listRowBackground(Color.clear)
+                                        .listRowInsets(EdgeInsets())
+                                }
+                                .listSectionSpacing(.compact)
 
-                        if let notice {
-                            Section {
-                                noticeRow(notice)
-                            }
-                        }
+                                if let notice {
+                                    Section {
+                                        noticeRow(notice)
+                                    }
+                                }
 
-                        if tunnel.status == .connected, !visible.isEmpty {
-                            Section {
-                                ActivityChart(events: visible)
-                                    .listRowInsets(EdgeInsets(top: 14, leading: 16, bottom: 14, trailing: 16))
-                                let top = MostBlocked.entries(in: visible)
-                                if top.count > 1 {
-                                    MostBlocked(entries: top, choose: narrow(to:))
+                                if tunnel.status == .connected, !visible.isEmpty {
+                                    Section {
+                                        ActivityChart(events: visible)
+                                            .listRowInsets(EdgeInsets(top: 14, leading: 16, bottom: 14, trailing: 16))
+                                        let top = MostBlocked.entries(in: visible)
+                                        if top.count > 1 {
+                                            MostBlocked(entries: top, choose: narrow(to:))
+                                        }
+                                    }
                                 }
                             }
-                        }
 
-                        blocks(listed)
+                            blocks(listed)
+                        }
+                        .scrollContentBackground(.hidden)
                     }
-                    .scrollContentBackground(.hidden)
                 }
             }
             .background { CanvasBackground() }

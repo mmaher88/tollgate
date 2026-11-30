@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// A clear view that reports the width it is given, in whole points. It goes behind a
 /// layout that arranges itself by its width. The layout itself must not be asked: where
@@ -23,6 +24,14 @@ enum Column {
     static let readable: CGFloat = 720
 }
 
+@MainActor
+enum Device {
+    /// Whether this is an iPad: the one device whose tab view has a sidebar, and its tab
+    /// bar at the top. A wide window alone does not say so: a large iPhone on its side is
+    /// as wide as a small iPad, and keeps its tab bar at the bottom.
+    static let isPad = UIDevice.current.userInterfaceIdiom == .pad
+}
+
 extension View {
     /// For a screen that is a list or a form: on the app's canvas, and in a wide window
     /// its rows in a column of a width that reads well, in the middle, under a small
@@ -31,8 +40,8 @@ extension View {
     ///
     /// - Parameters:
     ///   - compactTitle: How the title is shown in a narrow window.
-    ///   - isTab: True for a tab's first screen. Where the tab bar is at the top it names
-    ///     the screen, and the title is left out.
+    ///   - isTab: True for a tab's first screen. On an iPad, where the tab bar is at the
+    ///     top of a wide window and names the screen, the title is left out.
     func formScreen(compactTitle: ToolbarTitleDisplayMode = .automatic, isTab: Bool = false) -> some View {
         modifier(FormScreen(compactTitle: compactTitle, isTab: isTab))
     }
@@ -74,6 +83,6 @@ private struct ScreenTitle: ViewModifier {
         let wide = sizeClass == .regular
         content
             .toolbarTitleDisplayMode(wide ? .inline : compact)
-            .toolbar(removing: wide && isTab ? .title : nil)
+            .toolbar(removing: wide && isTab && Device.isPad ? .title : nil)
     }
 }

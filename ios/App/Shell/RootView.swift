@@ -14,6 +14,12 @@ struct RootView: View {
     /// sidebar's places are also in the bar, and the order of the sections.
     @AppStorage("tabs.customization") private var customization: TabViewCustomization
 
+    /// Whether the tab view has a sidebar to offer: on an iPad, in a window wide enough.
+    /// A large iPhone on its side is wide enough too, and has none.
+    private var hasSidebar: Bool {
+        Device.isPad && sizeClass == .regular
+    }
+
     var body: some View {
         @Bindable var router = router
         TabView(selection: $router.tab) {
@@ -35,8 +41,8 @@ struct RootView: View {
             .customizationBehavior(.disabled, for: .sidebar, .tabBar)
 
             // The sections are the sidebar's: they are not in the tab bar at the top of an
-            // iPad unless the owner drags one of their places there. A window too narrow
-            // for a sidebar has none, and reaches these places through Settings.
+            // iPad unless the owner drags one of their places there. Where there is no
+            // sidebar there are none, and these places are reached through Settings.
             TabSection("Blocking") {
                 Tab("Filter Lists", systemImage: "checklist", value: AppRouter.Tab.filterLists) {
                     NavigationStack { FilterListsView() }.tint(Palette.accent)
@@ -49,7 +55,7 @@ struct RootView: View {
             }
             .customizationID("section.blocking")
             .defaultVisibility(.hidden, for: .tabBar)
-            .hidden(sizeClass == .compact)
+            .hidden(!hasSidebar)
 
             TabSection("Exceptions") {
                 Tab("Allowed Sites", systemImage: "checkmark.shield", value: AppRouter.Tab.allowedSites) {
@@ -67,7 +73,7 @@ struct RootView: View {
             }
             .customizationID("section.exceptions")
             .defaultVisibility(.hidden, for: .tabBar)
-            .hidden(sizeClass == .compact)
+            .hidden(!hasSidebar)
 
             TabSection("Support") {
                 Tab("Diagnostics", systemImage: "waveform.path.ecg", value: AppRouter.Tab.diagnostics) {
@@ -81,19 +87,19 @@ struct RootView: View {
             }
             .customizationID("section.support")
             .defaultVisibility(.hidden, for: .tabBar)
-            .hidden(sizeClass == .compact)
+            .hidden(!hasSidebar)
         }
         .tabViewStyle(.sidebarAdaptable)
         .tabViewCustomization($customization)
         .tabBarMinimizeBehavior(.onScrollDown)
         .protectionAccessory(shown: router.tab != .home)
         // The frame's own tint; every tab's screens have the app's (see `Palette.chrome`).
-        .tint(sizeClass == .regular ? Palette.chrome : Palette.accent)
+        .tint(hasSidebar ? Palette.chrome : Palette.accent)
         .environment(router)
         // A place that only the sidebar lists has no tab to stand on once the window is
         // too narrow for a sidebar; Settings leads to all of them.
-        .onChange(of: sizeClass) { _, sizeClass in
-            if sizeClass == .compact, router.tab.sidebarOnly { router.tab = .settings }
+        .onChange(of: hasSidebar) { _, hasSidebar in
+            if !hasSidebar, router.tab.sidebarOnly { router.tab = .settings }
         }
         .modifier(KeepsCurrent())
     }
