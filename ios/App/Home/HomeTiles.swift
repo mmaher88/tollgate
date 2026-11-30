@@ -1,4 +1,3 @@
-import Charts
 import SwiftUI
 
 // The tiles of the Home screen. Each shows one of the tunnel's counters, in the tunnel's
@@ -157,31 +156,25 @@ struct ConnectionsTile: View {
         return total > 0 ? Double(stats.connectionsIntercepted) / Double(total) : nil
     }
 
+    /// The ring is drawn by hand. As a Swift Charts `SectorMark` chart it brought the app
+    /// down at launch on iOS 27.2: Charts trapped on a number that was not finite while
+    /// drawing it.
     private var ring: some View {
-        Chart {
-            if filteredShare == nil {
-                SectorMark(angle: .value("None", 1), innerRadius: .ratio(0.7))
-                    .foregroundStyle(.white.opacity(0.16))
-            } else {
-                SectorMark(angle: .value("Filtered", Double(stats.connectionsIntercepted)),
-                           innerRadius: .ratio(0.7), angularInset: 1.5)
-                    .cornerRadius(3)
-                    .foregroundStyle(Palette.mint)
-                SectorMark(angle: .value("Passed through", Double(stats.connectionsPassthrough)),
-                           innerRadius: .ratio(0.7), angularInset: 1.5)
-                    .cornerRadius(3)
-                    .foregroundStyle(.white.opacity(0.3))
-            }
-        }
-        .chartLegend(.hidden)
-        .overlay {
+        ZStack {
+            Circle()
+                .stroke(.white.opacity(filteredShare == nil ? 0.16 : 0.3), lineWidth: 7)
             if let filteredShare {
+                Circle()
+                    .trim(from: 0, to: CGFloat(filteredShare))
+                    .stroke(Palette.mint, style: StrokeStyle(lineWidth: 7, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
                 Text(filteredShare, format: .percent.precision(.fractionLength(0)))
                     .font(.system(.footnote, design: .rounded, weight: .semibold))
                     .monospacedDigit()
                     .contentTransition(.numericText(value: filteredShare))
             }
         }
+        .padding(3.5)
         .animation(.settle, value: filteredShare)
     }
 
