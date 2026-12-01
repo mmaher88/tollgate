@@ -151,6 +151,9 @@ pub struct Stats {
     /// Times the upstream and DNS connections were dropped to be made anew (a wake, a
     /// change of network).
     pub connection_resets: u64,
+    /// An estimate of the bytes not loaded because of blocking: every block adds what its
+    /// kind typically weighs (`tollgate_common::stats::saved`). Not a measurement.
+    pub bytes_saved: u64,
 }
 
 impl From<StatsSnapshot> for Stats {
@@ -173,6 +176,7 @@ impl From<StatsSnapshot> for Stats {
             bytes_intercepted: s.bytes_intercepted,
             bytes_passthrough: s.bytes_passthrough,
             connection_resets: s.connection_resets,
+            bytes_saved: s.bytes_saved,
         }
     }
 }

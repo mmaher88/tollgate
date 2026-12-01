@@ -206,24 +206,38 @@ struct ConnectionsTile: View {
 }
 
 /// The bytes the tunnel carried: on connections it filters, which it decrypts and encrypts
-/// again, and on those it only copies.
+/// again, and on those it only copies. Under them, what blocking kept from being loaded at
+/// all: an estimate, and said as one, since what is never fetched has no size to measure
+/// (the core counts each block as what its kind typically weighs).
 struct DataTile: View {
     var stats: TunnelStats
 
     var body: some View {
         Tile {
             VStack(alignment: .leading, spacing: 10) {
-                TileHeader(title: "Data carried", systemImage: "arrow.up.arrow.down")
+                TileHeader(title: "Data", systemImage: "arrow.up.arrow.down")
                 HStack(alignment: .firstTextBaseline) {
                     amount("Filtered", stats.bytesIntercepted, alignment: .leading)
                     Spacer(minLength: 8)
                     amount("Passed through", stats.bytesPassthrough, alignment: .trailing)
                 }
                 split
+                if let saved = stats.bytesSaved {
+                    Text(Self.savedText(saved))
+                        .font(.footnote)
+                        .foregroundStyle(Color.onAuroraSecondary)
+                        .contentTransition(.numericText())
+                        .animation(.snappy, value: saved)
+                }
                 Spacer(minLength: 0)
             }
         }
         .accessibilityElement(children: .combine)
+    }
+
+    private static func savedText(_ bytes: UInt64) -> String {
+        guard bytes > 0 else { return "Nothing saved by blocking yet" }
+        return "An estimated \(TunnelStats.dataText(bytes)) saved by blocking"
     }
 
     private func amount(_ name: LocalizedStringKey, _ bytes: UInt64, alignment: HorizontalAlignment) -> some View {

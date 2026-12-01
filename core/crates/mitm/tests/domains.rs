@@ -202,6 +202,9 @@ async fn an_apps_http2_requests_to_a_dns_blocked_host_get_an_empty_403() {
 
     assert_eq!(s.proxy.stats().dns_blocked, 1);
     assert_eq!(dns_blocks(&s.events), ["tracker.ads.example"]);
+    // The estimate of what was saved counts each of the twelve batches as one small
+    // exchange, and the host's block itself as nothing.
+    assert_eq!(s.proxy.stats().bytes_saved, 12_000);
     assert_not_intercepted(&s);
 
     // A connection closed right after its handshake is not counted as abandoned.
@@ -211,6 +214,11 @@ async fn an_apps_http2_requests_to_a_dns_blocked_host_get_an_empty_403() {
     );
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert_eq!(s.proxy.stats().dns_blocked, 2);
+    assert_eq!(
+        s.proxy.stats().bytes_saved,
+        12_000,
+        "no request, nothing saved"
+    );
     assert_not_intercepted(&s);
 }
 
@@ -249,6 +257,8 @@ async fn a_browsers_http2_requests_to_a_dns_blocked_host_are_reset() {
 
     assert_eq!(s.proxy.stats().dns_blocked, 1);
     assert_eq!(dns_blocks(&s.events), ["tracker.ads.example"]);
+    // By kind: a document, an image, a script and a fetch.
+    assert_eq!(s.proxy.stats().bytes_saved, 9_000 + 5_000 + 25_000 + 1_000);
     assert_not_intercepted(&s);
 }
 

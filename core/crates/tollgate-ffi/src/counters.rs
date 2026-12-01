@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError};
 use std::time::Duration;
 
 use serde_json::{Map, Value};
-use tollgate_common::stats::{Stats as Counters, StatsSnapshot};
+use tollgate_common::stats::{Stats as Counters, StatsSnapshot, saved};
 
 use crate::ca::write_private;
 
@@ -200,14 +200,27 @@ fn to_json(kept: &Kept) -> String {
 
 /// A counter the file does not name is zero, and a name that is not a counter is skipped:
 /// a core with other counters than the one that wrote the file keeps what it knows.
+///
+/// The estimate of what blocking saved is the exception. A file from before it existed
+/// names blocks and no estimate, and zero would say that those blocks saved nothing, next
+/// to a count that goes back further. So it is made up from the blocks the file counted:
+/// their kinds were not recorded, and each request counts as one of unknown kind.
 fn parse(json: &str) -> Option<Kept> {
     let root: Value = serde_json::from_str(json).ok()?;
     let since = root.get("since")?.as_u64()?;
+    let named = root.get("counters")?.as_object()?;
     let mut counters = StatsSnapshot::default();
-    for (name, value) in root.get("counters")?.as_object()? {
+    for (name, value) in named {
         if let (Some(counter), Some(value)) = (counters.counter_mut(name), value.as_u64()) {
             *counter = value;
         }
+    }
+    if !named.contains_key("bytes_saved") {
+        let lookups = counters.dns_blocked.saturating_mul(saved::DNS_QUERY);
+        let requests = counters
+            .http_blocked
+            .saturating_mul(saved::REQUEST_OF_UNKNOWN_KIND);
+        counters.bytes_saved = lookups.saturating_add(requests);
     }
     Some(Kept { since, counters })
 }
@@ -244,7 +257,27 @@ mod tests {
             "counters": {"dns_blocked": 3, "a_counter_of_tomorrow": 9, "http_blocked": "many"}}"#;
         let kept = parse(json).unwrap();
         assert_eq!(kept.since, 7);
-        assert_eq!(kept.counters, counted(3, 0));
+        let expected = StatsSnapshot {
+            bytes_saved: 3 * saved::DNS_QUERY,
+            ..counted(3, 0)
+        };
+        assert_eq!(kept.counters, expected);
+    }
+
+    #[test]
+    fn a_file_from_before_the_estimate_gets_one_for_its_blocks() {
+        let json = r#"{"since": 7, "counters": {"dns_blocked": 10, "http_blocked": 4}}"#;
+        let kept = parse(json).unwrap();
+        assert_eq!(
+            kept.counters.bytes_saved,
+            10 * saved::DNS_QUERY + 4 * saved::REQUEST_OF_UNKNOWN_KIND
+        );
+        // Once the file names the estimate it is taken as it stands, zero included.
+        let json = r#"{"since": 7,
+            "counters": {"dns_blocked": 10, "http_blocked": 4, "bytes_saved": 0}}"#;
+        assert_eq!(parse(json).unwrap().counters.bytes_saved, 0);
+        let written = to_json(&parse(json).unwrap());
+        assert_eq!(parse(&written).unwrap().counters.bytes_saved, 0);
     }
 
     #[test]

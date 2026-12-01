@@ -147,7 +147,7 @@ final class DemoTunnel {
             return try? JSONEncoder().encode(TunnelStatsReply(total: stats, session: stats))
         case .resetStats:
             let fresh = TunnelStats(
-                cpuMillis: stats.cpuMillis, httpsFilteringActive: stats.httpsFilteringActive,
+                bytesSaved: 0, cpuMillis: stats.cpuMillis, httpsFilteringActive: stats.httpsFilteringActive,
                 availableMemoryBytes: stats.availableMemoryBytes,
                 tunnelStartedAt: stats.tunnelStartedAt, countingSince: Date())
             stats = fresh
@@ -179,6 +179,7 @@ final class DemoTunnel {
         stats.tunnelStartedAt = Date()
         stats.cpuMillis = 0
         if stats.countingSince == nil { stats.countingSince = Date() }
+        if stats.bytesSaved == nil { stats.bytesSaved = 0 }
         events = []
     }
 
@@ -206,6 +207,7 @@ final class DemoTunnel {
         stats.tlsAbandonedAfterHandshake = 58
         stats.bytesIntercepted = 412_000_000
         stats.bytesPassthrough = 1_310_000_000
+        stats.bytesSaved = 46_300_000
         stats.connectionResets = 64
         stats.cpuMillis = 41_300
         // The last twenty minutes of blocks: pages loading, with quiet between them.
@@ -239,6 +241,8 @@ final class DemoTunnel {
         for _ in 0..<blocks {
             let event = block(at: now)
             if event.kind == .dns { stats.dnsBlocked += 1 } else { stats.httpBlocked += 1 }
+            // As the core does: a lookup counts little, a request what its kind weighs.
+            stats.bytesSaved = (stats.bytesSaved ?? 0) + (event.kind == .dns ? 2_000 : 9_000)
             events.insert(event, at: 0)
         }
         if events.count > 200 { events.removeLast(events.count - 200) }

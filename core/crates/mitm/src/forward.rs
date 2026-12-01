@@ -4,7 +4,7 @@ use hyper::body::Incoming;
 use hyper::{Request, Response, StatusCode};
 
 use crate::body::{Body, incoming, status};
-use crate::filtering::{is_blocked, is_domain_blocked};
+use crate::filtering::{count_saved, is_blocked, is_domain_blocked};
 use crate::http::bare_host;
 use crate::proxy::State;
 use crate::request::{NoResponse, answer_blocked, bad_gateway, gets_no_response};
@@ -33,6 +33,7 @@ pub(crate) async fn forward(
         return Ok(status(StatusCode::BAD_REQUEST));
     };
     if is_domain_blocked(&state.ctx, host) {
+        count_saved(&state.ctx, request.headers(), uri.path());
         return answer_blocked(request.headers());
     }
     let target = Target {

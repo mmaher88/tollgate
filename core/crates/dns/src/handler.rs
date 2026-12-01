@@ -7,7 +7,7 @@ use arc_swap::{ArcSwap, ArcSwapOption};
 use hickory_proto::op::{Message, OpCode};
 use tollgate_common::clock::unix_secs;
 use tollgate_common::events::{BlockEvent, EventKind, EventLog};
-use tollgate_common::stats::Stats;
+use tollgate_common::stats::{Stats, saved};
 use tollgate_filter::DomainSet;
 use tollgate_policy::HostPattern;
 
@@ -297,6 +297,7 @@ impl DnsHandler {
         }
         if self.is_blocked(&name) {
             Stats::inc(&self.stats.dns_blocked);
+            self.stats.add_saved(saved::DNS_QUERY);
             self.record_block(&name);
             return reply(requester.blocked());
         }

@@ -130,6 +130,8 @@ async fn blocked_requests_get_403_with_cors_header() {
     assert_eq!(reply.body, "");
     assert_eq!(s.origin.requests(), 0);
     assert_eq!(s.proxy.stats().http_blocked, 1);
+    // What was never fetched cannot be measured: a blocked script counts as a typical one.
+    assert_eq!(s.proxy.stats().bytes_saved, 25_000);
 }
 
 /// What a request gets: a response with this status, or no response, its HTTP/2 stream

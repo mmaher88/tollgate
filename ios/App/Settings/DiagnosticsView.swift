@@ -75,7 +75,7 @@ struct DiagnosticsView: View {
             } header: {
                 Text("Totals")
             } footer: {
-                Text("The totals on Home are kept when protection is turned off, when the app is updated and when iOS restarts the tunnel.")
+                Text("The totals on Home are kept when protection is turned off, when the app is updated and when iOS restarts the tunnel. The data saved by blocking is an estimate: what is blocked is never loaded, so each block counts as what its kind typically weighs.")
             }
 
             Section {

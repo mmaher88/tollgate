@@ -29,6 +29,7 @@ fn snapshot_copies_each_counter_into_its_own_field() {
         &stats.bytes_intercepted,
         &stats.bytes_passthrough,
         &stats.connection_resets,
+        &stats.bytes_saved,
     ];
     for (i, counter) in counters.iter().enumerate() {
         counter.fetch_add(i as u64 + 1, Ordering::Relaxed);
@@ -53,6 +54,7 @@ fn snapshot_copies_each_counter_into_its_own_field() {
             bytes_intercepted: 15,
             bytes_passthrough: 16,
             connection_resets: 17,
+            bytes_saved: 18,
         }
     );
 }

@@ -37,6 +37,10 @@ pub struct Stats {
     /// Times the upstream and DNS connections were dropped to be made anew: each wake of
     /// the device and each change of network.
     pub connection_resets: AtomicU64,
+    /// An estimate of the bytes that were not loaded because a request or a name was
+    /// blocked. Nothing measures what was never fetched: every block adds what its kind
+    /// typically weighs (see [`saved`]).
+    pub bytes_saved: AtomicU64,
 }
 
 /// A copy of every counter at one moment.
@@ -59,11 +63,55 @@ pub struct StatsSnapshot {
     pub bytes_intercepted: u64,
     pub bytes_passthrough: u64,
     pub connection_resets: u64,
+    pub bytes_saved: u64,
+}
+
+/// What a block is taken to have saved, in bytes.
+///
+/// A blocked request is never made, so nothing can measure what it would have loaded. The
+/// figure the app shows is an estimate: each block adds what a response of its kind
+/// typically weighs. The sizes are those of the median mobile page in the HTTP Archive's
+/// Web Almanac of 2024 (Page Weight), its bytes of each kind divided by its requests of
+/// that kind: 558 KB of JavaScript in 22 files, 73 KB of CSS in 8, 111 KB of fonts in 3,
+/// 18 KB of HTML in 2. They are meant to be low rather than high:
+///
+/// - What a blocked script would have gone on to load (an ad script fetches the ads) is
+///   not counted at all, since nothing asks for it.
+/// - A blocked image counts far less than the median image (22 KB and more): the images
+///   that lists block are mostly tracking pixels.
+/// - A request of a kind that says nothing about size (a fetch, a beacon, an app's call)
+///   counts as one small exchange.
+pub mod saved {
+    /// A lookup of a blocked name, by a client that looks names up itself: about half of
+    /// the TLS handshake that never took place, since most names are looked up twice (for
+    /// an IPv4 and for an IPv6 address). What the connection would have carried is not
+    /// known and not counted.
+    pub const DNS_QUERY: u64 = 2_000;
+
+    /// A blocked request whose kind was not recorded: the requests counted before the
+    /// estimate existed (see the counters file).
+    pub const REQUEST_OF_UNKNOWN_KIND: u64 = 5_000;
+
+    /// A blocked request of `kind`, one of the adblock request types that
+    /// `tollgate_filter::request_type` returns.
+    pub fn request(kind: &str) -> u64 {
+        match kind {
+            "script" => 25_000,
+            "font" => 37_000,
+            "stylesheet" => 9_000,
+            "document" | "sub_frame" => 9_000,
+            "image" => 5_000,
+            // A blocked video or sound is rare, and an advertisement's is megabytes.
+            "media" => 100_000,
+            // xmlhttprequest, ping, websocket, object, other.
+            _ => 1_000,
+        }
+    }
 }
 
 impl StatsSnapshot {
     /// How many counters there are.
-    pub const COUNT: usize = 17;
+    pub const COUNT: usize = 18;
 
     /// Every counter with the name it is stored under, in the order of the fields.
     pub fn named(&self) -> [(&'static str, u64); StatsSnapshot::COUNT] {
@@ -88,6 +136,7 @@ impl StatsSnapshot {
             ("bytes_intercepted", self.bytes_intercepted),
             ("bytes_passthrough", self.bytes_passthrough),
             ("connection_resets", self.connection_resets),
+            ("bytes_saved", self.bytes_saved),
         ]
     }
 
@@ -112,6 +161,7 @@ impl StatsSnapshot {
             "bytes_intercepted" => &mut self.bytes_intercepted,
             "bytes_passthrough" => &mut self.bytes_passthrough,
             "connection_resets" => &mut self.connection_resets,
+            "bytes_saved" => &mut self.bytes_saved,
             _ => return None,
         })
     }
@@ -150,6 +200,7 @@ impl Stats {
             &self.bytes_intercepted,
             &self.bytes_passthrough,
             &self.connection_resets,
+            &self.bytes_saved,
         ]
     }
 
@@ -170,6 +221,11 @@ impl Stats {
     /// Adds `n` to a counter of bytes.
     pub fn add(counter: &AtomicU64, n: usize) {
         counter.fetch_add(u64::try_from(n).unwrap_or(u64::MAX), Ordering::Relaxed);
+    }
+
+    /// Adds `bytes` to the estimate of what blocking saved (see [`saved`]).
+    pub fn add_saved(&self, bytes: u64) {
+        self.bytes_saved.fetch_add(bytes, Ordering::Relaxed);
     }
 
     /// Reads every counter. Counters are read one by one, so a snapshot taken while other
@@ -194,6 +250,7 @@ impl Stats {
             bytes_intercepted: get(&self.bytes_intercepted),
             bytes_passthrough: get(&self.bytes_passthrough),
             connection_resets: get(&self.connection_resets),
+            bytes_saved: get(&self.bytes_saved),
         }
     }
 }
@@ -260,6 +317,39 @@ mod tests {
             ..StatsSnapshot::default()
         };
         assert_eq!(counted, expected);
+    }
+
+    #[test]
+    fn a_block_saves_what_its_kind_weighs() {
+        // Every type `tollgate_filter::request_type` can return has a size, and the kinds
+        // that carry code or type weigh more than a beacon.
+        for kind in [
+            "script",
+            "image",
+            "stylesheet",
+            "font",
+            "media",
+            "document",
+            "sub_frame",
+            "xmlhttprequest",
+            "ping",
+            "websocket",
+            "object",
+            "other",
+        ] {
+            assert!(saved::request(kind) >= 1_000, "{kind}");
+        }
+        assert!(saved::request("script") > saved::request("image"));
+        assert!(saved::request("image") > saved::request("xmlhttprequest"));
+        assert_eq!(
+            saved::request("a type of tomorrow"),
+            saved::request("other")
+        );
+
+        let stats = Stats::default();
+        stats.add_saved(saved::request("script"));
+        stats.add_saved(saved::DNS_QUERY);
+        assert_eq!(stats.snapshot().bytes_saved, 27_000);
     }
 
     #[test]

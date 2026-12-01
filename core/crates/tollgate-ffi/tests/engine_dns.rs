@@ -74,6 +74,8 @@ fn blocked_names_get_unspecified_addresses() {
         Stats {
             dns_queries: 2,
             dns_blocked: 2,
+            // An estimate: two lookups of a blocked name.
+            bytes_saved: 4_000,
             ..Stats::default()
         }
     );
@@ -134,6 +136,7 @@ fn other_packets_are_dropped_and_order_is_kept() {
             dns_queries: 2,
             dns_blocked: 1,
             packets_dropped: 2,
+            bytes_saved: 2_000,
             ..Stats::default()
         }
     );
