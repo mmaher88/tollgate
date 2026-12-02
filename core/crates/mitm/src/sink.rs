@@ -56,7 +56,7 @@ use tokio::sync::OwnedSemaphorePermit;
 use tokio_rustls::TlsAcceptor;
 
 use crate::connect::{NoHello, read_hello};
-use crate::filtering::BlockedBy;
+use crate::filtering::{BlockedBy, count_saved};
 use crate::hello::ClientHelloInfo;
 use crate::idle::{self, Activity};
 use crate::intercept::{HTTP_ALPN, server_config};
@@ -178,6 +178,9 @@ where
             let answer = if by.lists_changed(&state.ctx) {
                 Err(NoResponse::lists_changed())
             } else {
+                // The block is counted where the host was found blocked; what it saved is
+                // counted here, with each request the client would have had answered.
+                count_saved(&state.ctx, request.headers(), request.uri().path());
                 answer_on_blocked_connection(request.headers())
             };
             if answer.as_ref().is_err_and(NoResponse::closes_connection) {

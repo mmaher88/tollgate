@@ -32,6 +32,10 @@ struct TunnelStats: Codable, Equatable {
     /// Times the tunnel dropped its upstream and DNS connections to make them anew: each
     /// wake of the device and each change of network.
     var connectionResets: UInt64 = 0
+    /// An estimate of the bytes that were not loaded because of blocking. What is never
+    /// fetched cannot be measured: the core adds, for every block, what a response of its
+    /// kind typically weighs. Nil from the tunnel of a build that made no estimate.
+    var bytesSaved: UInt64?
     /// Processor time the tunnel process has used since it started, in milliseconds.
     var cpuMillis: UInt64 = 0
     var httpsFilteringActive = false

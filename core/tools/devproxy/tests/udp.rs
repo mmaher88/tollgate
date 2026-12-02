@@ -57,6 +57,8 @@ fn blocked_names_are_answered_from_the_payload() {
         StatsSnapshot {
             dns_queries: 2,
             dns_blocked: 1,
+            // An estimate: one lookup of a blocked name.
+            bytes_saved: 2_000,
             ..StatsSnapshot::default()
         }
     );

@@ -192,6 +192,7 @@ fn records_have_the_expected_swift_fields() {
             "bytesIntercepted:UInt64",
             "bytesPassthrough:UInt64",
             "connectionResets:UInt64",
+            "bytesSaved:UInt64",
         ]
     );
     assert_eq!(

@@ -1747,3 +1747,35 @@ time Home began again at zero, and the owner asked for totals that stay.
 - **What is still unseen.** The counters across a real restart of the tunnel on a
   phone: the tests cover the engine, and the simulator's stand-in tunnel acts the
   restart out.
+
+## An estimate of what blocking saved (2026-12-01)
+
+The owner asked for a figure of the data saved by blocking, next to the data carried.
+
+- **It cannot be measured.** A blocked request is never made, so there is no response
+  whose size could be counted, and asking the blocked host for the size would be the
+  request that was blocked. Every blocker that shows such a figure estimates it.
+- **The estimate.** The core has a counter, `bytes_saved`, and adds to it at every
+  block what a response of that kind typically weighs
+  (`tollgate_common::stats::saved`). A request that a rule blocks, and a request to a
+  blocked host that arrives at the proxy, count by their type, which the proxy already
+  works out for the filter engine: a script 25 KB, a font 37 KB, a stylesheet 9 KB, a
+  document or frame 9 KB, an image 5 KB, a video or sound 100 KB, anything else (a
+  fetch, a beacon, an app's call) 1 KB. A lookup of a blocked name by a client that
+  looks names up itself counts 2 KB. The sizes for scripts, fonts, stylesheets and
+  documents are those of the median mobile page in the HTTP Archive's Web Almanac of
+  2024, its bytes of a kind divided by its requests of that kind.
+- **Low rather than high.** What a blocked script would have gone on to load is not
+  counted, though for an advertisement that is most of it: nothing ever asks for it. A
+  blocked image counts far less than the median image (22 KB and more), since the images
+  lists block are mostly tracking pixels. A blocked host's connection counts nothing by
+  itself, only the requests that arrive on it, and a lookup counts about half a TLS
+  handshake, as most names are looked up twice. An app that repeats a blocked request
+  adds 1 KB each time, which is the one thing that can make the figure too high.
+- **Kept with the other counters** in `counters.json`, and set to zero by the same
+  reset. A file written before the estimate existed names blocks and no estimate: its
+  estimate is made up from them when the file is read, each request as one of unknown
+  kind (5 KB), so that the figure and the count next to it go back equally far.
+- **Shown as an estimate.** Home's Data tile says "An estimated 46 MB saved by
+  blocking" under the bytes carried, and Diagnostics says what the figure is. It is not
+  shown from a tunnel that made no estimate.

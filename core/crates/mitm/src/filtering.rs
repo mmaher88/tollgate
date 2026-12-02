@@ -7,7 +7,7 @@ use std::sync::{Arc, Weak};
 use hyper::HeaderMap;
 use tollgate_common::clock::unix_secs;
 use tollgate_common::events::{BlockEvent, EventKind};
-use tollgate_common::stats::Stats;
+use tollgate_common::stats::{Stats, saved};
 use tollgate_filter::{DomainSet, Verdict, request_type, source_url};
 
 use crate::ProxyContext;
@@ -48,6 +48,7 @@ pub(crate) fn is_blocked(
         Verdict::Allow => false,
         Verdict::Block { rule } => {
             Stats::inc(&ctx.stats.http_blocked);
+            ctx.stats.add_saved(saved::request(kind));
             match rule {
                 Some(rule) => log::debug!("blocked {kind} {url} by {rule}"),
                 None => log::debug!("blocked {kind} {url}"),
@@ -64,6 +65,16 @@ pub(crate) fn is_blocked(
             true
         }
     }
+}
+
+/// Adds what a request with these `headers` for `path` would typically have loaded to the
+/// estimate of what blocking saved: for a request to a host the DNS blocklist blocks,
+/// which no rule of the filter engine is asked about. Its type is found as in
+/// [`is_blocked`].
+pub(crate) fn count_saved(ctx: &ProxyContext, headers: &HeaderMap, path: &str) {
+    let header = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
+    let kind = request_type(header("sec-fetch-dest"), header("accept"), path);
+    ctx.stats.add_saved(saved::request(kind));
 }
 
 /// Which DNS blocklist blocked a host: the one `ProxyContext::domains` held at the time. A
@@ -93,7 +104,8 @@ pub(crate) fn is_domain_blocked(ctx: &ProxyContext, host: &str) -> bool {
 /// the host: the same decision the tunnel's DNS responder makes for a lookup of the name.
 /// Clients that use the proxy send it the name instead of looking it up, so without this
 /// check names that only the DNS lists block would load. A block counts in `dns_blocked`
-/// and is recorded as a DNS block. IP addresses are never blocked. The caller blocks the
+/// and is recorded as a DNS block; what it saved is counted with each request that then
+/// arrives for the host ([`count_saved`]), not here. IP addresses are never blocked. The caller blocks the
 /// host: `CONNECT` with a connection whose requests are all answered as blocked (see
 /// `crate::sink`), or `403` where that cannot be used, and a request in absolute form as
 /// `crate::request::answer_blocked` says.

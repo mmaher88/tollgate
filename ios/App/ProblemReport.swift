@@ -81,7 +81,8 @@ struct ProblemReport {
             rows.append(("Tunnel memory available", ByteCountFormatter.string(fromByteCount: Int64(stats.availableMemoryBytes), countStyle: .memory)))
         }
         if let total = tunnel.stats, let since = total.countingSince {
-            rows.append(("Totals", "\(total.dnsBlocked) domains and \(total.httpBlocked) requests blocked since \(since.ISO8601Format())"))
+            let saved = total.bytesSaved.map { ", an estimated \(TunnelStats.dataText($0)) saved" } ?? ""
+            rows.append(("Totals", "\(total.dnsBlocked) domains and \(total.httpBlocked) requests blocked since \(since.ISO8601Format())\(saved)"))
         }
         report.body += "\n\n| | |\n| --- | --- |\n"
         for (name, value) in rows {
