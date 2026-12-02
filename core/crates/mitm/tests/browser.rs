@@ -1,7 +1,8 @@
 //! A proxy and pages for a real browser to load through it, for what only a browser can
 //! show: that the stylesheet and the scripts the proxy adds to a page get past the page's
-//! Content-Security-Policy and hide what the rules name, and that each scriptlet does on a
-//! page what it is there for.
+//! Content-Security-Policy and hide what the rules name, that each scriptlet does on a
+//! page what it is there for, and, through a second proxy that is set to do so, that the
+//! videos of a page do not start by themselves.
 //!
 //! `tooling/scripts/browser-check.sh` runs [`serve_the_fixture`] and points Chromium at it.
 
@@ -94,16 +95,19 @@ impl Resolve for Loopback {
     }
 }
 
-/// Serves until it is killed, and prints `proxy=<address> page=<URL> scriptlets=<URL>`
-/// once it does. The browser has to accept the proxy's certificates, which are from a CA
-/// made here.
+/// The site of the videos page; its frames are pages of `frames.tollgate.test`.
+const VIDEOS_SITE: &str = "videos.tollgate.test";
+
+/// Serves until it is killed, and prints `proxy=<address> page=<URL> scriptlets=<URL>
+/// videos_proxy=<address> videos=<URL>` once it does. The browser has to accept the
+/// proxies' certificates, which are from a CA made here.
 #[tokio::test]
 #[ignore = "serves until killed; run by tooling/scripts/browser-check.sh"]
 async fn serve_the_fixture() {
     let ca = Arc::new(CertAuthority::generate("Tollgate Test CA").unwrap());
     let origin_ca = Arc::new(CertAuthority::generate("Origin CA").unwrap());
     let origin = tls_origin::https(origin_ca.clone(), &[b"h2", b"http/1.1"]).await;
-    let ctx = proxy::context(ca, &Config::default(), None);
+    let ctx = proxy::context(ca.clone(), &Config::default(), None);
     // Trusted, as uBlock Origin's own lists are in the app: some of the scriptlets act for
     // the visitor.
     let scriptlet_rules: String = SCRIPTLET_RULES
@@ -120,15 +124,29 @@ async fn serve_the_fixture() {
         },
         trusted: true,
     };
-    let engine = FilterEngine::from_engine_lists(&[list], false);
-    ctx.filter.store(Some(Arc::new(engine)));
+    let engine = Arc::new(FilterEngine::from_engine_lists(&[list], false));
+    ctx.filter.store(Some(engine.clone()));
     let mut options = tls_origin::trusting(&origin_ca);
     options.resolver = Some(Arc::new(Loopback));
     let proxy = proxy::start(ctx, options).await;
+
+    // The same, set to keep videos from starting: every page it serves has the script.
+    let config = Config {
+        pause_videos: true,
+        ..Config::default()
+    };
+    let ctx = proxy::context(ca, &config, None);
+    ctx.filter.store(Some(engine));
+    let mut options = tls_origin::trusting(&origin_ca);
+    options.resolver = Some(Arc::new(Loopback));
+    let videos_proxy = proxy::start(ctx, options).await;
+
     println!(
         "proxy={} page=https://{NAME}:{port}/fixture \
-         scriptlets=https://{SCRIPTLET_SITE}:{port}/scriptlets",
+         scriptlets=https://{SCRIPTLET_SITE}:{port}/scriptlets \
+         videos_proxy={} videos=https://{VIDEOS_SITE}:{port}/videos",
         proxy.addr,
+        videos_proxy.addr,
         port = origin.port()
     );
     std::future::pending::<()>().await;

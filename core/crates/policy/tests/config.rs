@@ -62,7 +62,8 @@ fn default_json_has_stable_field_names() {
             "allowlist": [],
             "mitm_enabled": true,
             "max_intercepted_connections": 32,
-            "cosmetic_filtering": true
+            "cosmetic_filtering": true,
+            "pause_videos": false
         })
     );
 }
@@ -94,6 +95,22 @@ fn cosmetic_filtering_is_on_unless_switched_off() {
     );
     let config = Config::from_json(r#"{"cosmetic_filtering": false}"#).unwrap();
     assert!(!config.cosmetic_filtering);
+}
+
+#[test]
+fn videos_start_as_pages_say_unless_asked_otherwise() {
+    // Off in a config written before the option existed, and until it is asked for.
+    assert!(
+        !Config::from_json(r#"{"mitm_enabled": true}"#)
+            .unwrap()
+            .pause_videos
+    );
+    let config = Config::from_json(r#"{"pause_videos": true}"#).unwrap();
+    assert!(config.pause_videos);
+    assert!(
+        config.cosmetic_filtering,
+        "the one does not turn the other off"
+    );
 }
 
 #[test]
@@ -143,6 +160,7 @@ fn round_trip() {
         mitm_enabled: false,
         max_intercepted_connections: 5,
         cosmetic_filtering: false,
+        pause_videos: true,
     };
     assert_eq!(Config::from_json(&config.to_json()).unwrap(), config);
 }

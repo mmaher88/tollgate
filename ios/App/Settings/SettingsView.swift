@@ -5,6 +5,7 @@ struct SettingsView: View {
     @EnvironmentObject private var lists: ListUpdater
     @EnvironmentObject private var tunnel: TunnelController
     @State private var cosmeticFiltering = CoreConfig.load().cosmeticFiltering
+    @State private var pauseVideos = CoreConfig.load().pauseVideos
     @State private var allowCount = 0
     @State private var passthroughCount = 0
     @State private var enabledLists = 0
@@ -32,10 +33,14 @@ struct SettingsView: View {
                         SettingsLabel(title: "Hide page elements", systemImage: "eye.slash.fill", color: .purple)
                     }
                     .onChange(of: cosmeticFiltering) { _, enabled in applyCosmeticFiltering(enabled) }
+                    Toggle(isOn: $pauseVideos) {
+                        SettingsLabel(title: "Keep videos paused", systemImage: "pause.fill", color: .cyan)
+                    }
+                    .onChange(of: pauseVideos) { _, enabled in applyPauseVideos(enabled) }
                 } header: {
                     Text("Blocking")
                 } footer: {
-                    Text("Lists update automatically about once a day. Hiding page elements removes what the lists name on a page, such as the space an ad left or a cookie notice, and answers the notices that have to be answered, on sites loaded through HTTPS filtering.")
+                    Text("Lists update automatically about once a day. Hiding page elements removes what the lists name on a page, such as the space an ad left or a cookie notice, and answers the notices that have to be answered, on sites loaded through HTTPS filtering. Keeping videos paused stops the videos of those sites from starting by themselves: one starts when you tap it. Silent clips that loop still play, and videos inside apps are not reached.")
                 }
 
                 Section {
@@ -121,9 +126,25 @@ struct SettingsView: View {
         Task { await tunnel.restartIfRunning() }
     }
 
+    /// Saves the setting and restarts the tunnel with it, as for HTTPS filtering.
+    private func applyPauseVideos(_ enabled: Bool) {
+        var config = CoreConfig.load()
+        guard config.pauseVideos != enabled else { return }
+        config.pauseVideos = enabled
+        do {
+            try config.save()
+        } catch {
+            tunnel.showError("Keep videos paused: \(error.localizedDescription)")
+            pauseVideos = !enabled
+            return
+        }
+        Task { await tunnel.restartIfRunning() }
+    }
+
     private func reload() {
         let config = CoreConfig.load()
         cosmeticFiltering = config.cosmeticFiltering
+        pauseVideos = config.pauseVideos
         allowCount = config.allowlist.count
         passthroughCount = config.passthrough.count
         let settings = ListSettings.load()

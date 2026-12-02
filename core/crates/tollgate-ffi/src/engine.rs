@@ -532,6 +532,7 @@ impl Engine {
             policy: Arc::new(policy),
             filter: ArcSwapOption::new(filter),
             cosmetic: config.cosmetic_filtering,
+            pause_videos: config.pause_videos,
             domains: ArcSwapOption::new(domains.clone()),
             ca: Arc::new(ca),
             stats: stats.clone(),

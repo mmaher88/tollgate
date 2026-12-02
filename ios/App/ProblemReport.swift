@@ -58,6 +58,7 @@ struct ProblemReport {
         let active = (tunnel.stats?.httpsFilteringActive ?? false) ? ", active in the tunnel" : ""
         rows.append(("HTTPS filtering", filtering + active))
         rows.append(("Cosmetic filtering", config.cosmeticFiltering ? "on" : "off"))
+        rows.append(("Videos kept paused", config.pauseVideos ? "on" : "off"))
         rows.append(("Certificate", certificate.evaluated ? (certificate.trusted ? "trusted" : "not trusted") : "not checked"))
         rows.append(("Built-in lists", enabled.isEmpty ? "none" : enabled.joined(separator: ", ")))
         rows.append(("Own lists and rules", "\(settings.custom.count) lists, \(settings.myRules.split(separator: "\n").count) rule lines"))

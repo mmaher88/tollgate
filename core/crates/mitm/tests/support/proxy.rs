@@ -46,6 +46,7 @@ pub fn context(ca: Arc<CertAuthority>, config: &Config, rules: Option<&str>) -> 
         policy: Arc::new(Policy::new(config, None).unwrap()),
         filter: ArcSwapOption::new(filter),
         cosmetic: config.cosmetic_filtering,
+        pause_videos: config.pause_videos,
         domains: ArcSwapOption::empty(),
         ca,
         stats: Arc::new(Stats::default()),

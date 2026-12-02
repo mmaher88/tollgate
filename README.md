@@ -7,7 +7,7 @@ certificate, so full URL rules (EasyList, uBlock Origin and AdGuard syntax) appl
 web views and third-party apps. On pages loaded through that proxy it also hides what the
 lists' cosmetic rules name (the space an ad left, cookie notices), applies their
 procedural rules and runs their scriptlets, which answer the notices that hiding cannot
-remove.
+remove. A setting keeps the videos of those pages from starting by themselves.
 
 It is not distributed through the App Store. It is built and signed by GitHub Actions with
 the owner's Apple Developer account, and either installed from a Linux workstation or
@@ -32,8 +32,9 @@ learned certificate pins. The core is verified on Linux with
   Firefox; `devproxy --help` and [the checklist](docs/experiments/m1-devproxy.md).
 - `tooling/scripts/browser-check.sh`: loads a test page through the proxy in Chromium
   (Node.js with Playwright) and checks what only a browser can show: that the page's
-  Content-Security-Policy lets cosmetic filtering in, that the right elements are hidden
-  and that each scriptlet does its work.
+  Content-Security-Policy lets cosmetic filtering in, that the right elements are hidden,
+  that each scriptlet does its work, and that with the setting for it videos do not start
+  until the page is tapped.
 - `ios/`: a SwiftUI app and a `NEPacketTunnelProvider` extension. The Xcode project is
   generated from `ios/project.yml` with XcodeGen; nobody edits a `.xcodeproj`. The app needs
   iOS 26, whose Liquid Glass its interface is built on; the tunnel builds for iOS 17.

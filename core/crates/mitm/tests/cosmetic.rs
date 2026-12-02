@@ -605,3 +605,110 @@ async fn nothing_is_added_while_memory_is_short_or_no_lists_are_loaded() {
     assert_eq!(s.origin.requests(), 1);
     s.proxy.stop().await;
 }
+
+/// How the script that keeps videos from starting begins (`videos.js`).
+const VIDEOS_SCRIPT: &str = "// Keeps the videos of a page from starting by themselves.";
+
+/// The first element of the addition, for the scripts that run before the page's own.
+const FIRST_ELEMENT: &str =
+    "<script src=\"/.tollgate/1/scriptlets.js\" referrerpolicy=\"unsafe-url\" nonce=\"";
+
+#[tokio::test]
+async fn with_videos_kept_from_starting_every_page_gets_a_script_before_its_own() {
+    let config = Config {
+        pause_videos: true,
+        ..Config::default()
+    };
+    let s = setup_with(config, |_| {}).await;
+
+    // A site without scriptlet rules gets the element for them all the same, first and
+    // not async, and the script served there is the one for videos.
+    let mut client = s.client().await;
+    let reply = client.get(&s.url("/html"), &[NAVIGATION]).await;
+    let (_, rest) = reply.body.split_once("<head>").unwrap();
+    assert!(rest.starts_with(FIRST_ELEMENT), "{rest}");
+    let (element, rest) = rest.split_once("</script>").unwrap();
+    assert!(!element.contains("async"), "{element}");
+    assert!(rest.starts_with("<link rel=\"stylesheet\" href=\"/.tollgate/1/hide.css\""));
+    assert_eq!(s.pages(), 1);
+    let reply = client.get(&s.url("/.tollgate/1/scriptlets.js"), &[]).await;
+    assert_eq!(reply.status, StatusCode::OK);
+    assert_eq!(
+        reply.headers["content-type"],
+        "text/javascript; charset=utf-8"
+    );
+    assert!(reply.body.starts_with(VIDEOS_SCRIPT), "{}", reply.body);
+    assert!(reply.body.trim_end().ends_with("})();"));
+    assert!(!reply.body.contains("tollgateSetConstant"));
+
+    // A site with scriptlet rules gets its scriptlets after it.
+    let mut client = s.client_for(SCRIPTS).await;
+    let url = |path: &str| format!("https://{SCRIPTS}:{}{path}", s.origin.port());
+    let page = url("/html");
+    let reply = client
+        .get(&url("/.tollgate/1/scriptlets.js"), &[("referer", &page)])
+        .await;
+    assert!(reply.body.starts_with(VIDEOS_SCRIPT));
+    let (_, scriptlets) = reply
+        .body
+        .split_once("})();\n(function () {\n'use strict';\n")
+        .expect("the page's scriptlets after the script for videos");
+    assert!(scriptlets.contains("tollgateSetConstant(\"ads.enabled\", \"false\")"));
+    s.proxy.stop().await;
+}
+
+#[tokio::test]
+async fn videos_are_kept_from_starting_without_cosmetic_filtering_too() {
+    let config = Config {
+        cosmetic_filtering: false,
+        pause_videos: true,
+        ..Config::default()
+    };
+    let s = setup_with(config, |_| {}).await;
+    // On the site with scriptlet rules: none of cosmetic filtering comes with it.
+    let mut client = s.client_for(SCRIPTS).await;
+    let url = |path: &str| format!("https://{SCRIPTS}:{}{path}", s.origin.port());
+    let reply = client.get(&url("/html"), &[NAVIGATION]).await;
+    let (before, rest) = reply.body.split_once("<head>").unwrap();
+    let (element, after) = rest.split_once("</script>").unwrap();
+    assert_eq!(format!("{before}<head>{after}"), PAGE);
+    assert!(element.starts_with(FIRST_ELEMENT), "{element}");
+    assert!(!element.contains("async"), "{element}");
+
+    let page = url("/html");
+    let reply = client
+        .get(&url("/.tollgate/1/scriptlets.js"), &[("referer", &page)])
+        .await;
+    assert_eq!(reply.status, StatusCode::OK);
+    assert!(reply.body.starts_with(VIDEOS_SCRIPT));
+    assert!(!reply.body.contains("tollgateSetConstant"));
+    let before = s.origin.requests();
+    for path in ["/.tollgate/1/hide.css", "/.tollgate/1/page.js"] {
+        let reply = client.get(&url(path), &[]).await;
+        assert_eq!(reply.status, StatusCode::NOT_FOUND, "{path}");
+    }
+    assert_eq!(s.origin.requests(), before);
+    assert_eq!(
+        s.pages(),
+        0,
+        "a page that nothing was hidden on is not a page cleaned"
+    );
+    s.proxy.stop().await;
+}
+
+#[tokio::test]
+async fn an_allowlisted_site_keeps_its_videos_as_they_are() {
+    let config = Config {
+        allowlist: vec![NAME.to_string()],
+        pause_videos: true,
+        ..Config::default()
+    };
+    let s = setup_with(config, |_| {}).await;
+    let mut client = s.client().await;
+    let reply = client.get(&s.url("/html"), &[NAVIGATION]).await;
+    assert_eq!(reply.body, PAGE);
+    // A page from the browser's cache may still ask.
+    let reply = client.get(&s.url("/.tollgate/1/scriptlets.js"), &[]).await;
+    assert_eq!((reply.status, reply.body.as_str()), (StatusCode::OK, ""));
+    s.proxy.stop().await;
+}

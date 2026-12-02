@@ -158,6 +158,7 @@ impl DevProxy {
             policy: Arc::new(policy),
             filter: ArcSwapOption::new(filter.map(Arc::new)),
             cosmetic: config.cosmetic_filtering,
+            pause_videos: config.pause_videos,
             // The same set as the DNS responder, like the tunnel.
             domains: ArcSwapOption::new(domains.clone()),
             ca: Arc::new(ca),

@@ -92,6 +92,10 @@ pub struct Config {
     /// Cosmetic filtering: on intercepted connections, pages get what the lists' cosmetic
     /// rules name hidden (the frame an ad was in, a cookie notice). Default true.
     pub cosmetic_filtering: bool,
+    /// On intercepted connections, the videos of a page do not start by themselves: one
+    /// starts when the visitor taps, clicks or presses a key (see `tollgate_mitm`'s
+    /// `videos.js`). Default false: it changes how pages behave, and is asked for.
+    pub pause_videos: bool,
 }
 
 impl Default for Config {
@@ -108,6 +112,7 @@ impl Default for Config {
             mitm_enabled: true,
             max_intercepted_connections: 32,
             cosmetic_filtering: true,
+            pause_videos: false,
         }
     }
 }

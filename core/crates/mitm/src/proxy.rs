@@ -50,6 +50,9 @@ pub struct ProxyContext {
     /// Cosmetic filtering: pages on intercepted connections get a stylesheet and a script
     /// that hide what the lists' cosmetic rules name (see `crate::cosmetic`).
     pub cosmetic: bool,
+    /// Pages on intercepted connections get a script that keeps their videos from
+    /// starting by themselves (see `videos.js` and `crate::cosmetic`).
+    pub pause_videos: bool,
     /// The DNS blocklist, the same one the tunnel's DNS responder uses. Clients using the
     /// proxy do not look names up themselves, so the proxy blocks those hosts itself: a
     /// `CONNECT` gets a connection whose requests are all answered as blocked (see

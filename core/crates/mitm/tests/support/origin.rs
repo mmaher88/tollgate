@@ -14,7 +14,7 @@ use futures_core::Stream;
 use http_body_util::combinators::BoxBody;
 use http_body_util::{BodyExt, Full, StreamBody};
 use hyper::body::{Frame, Incoming};
-use hyper::header::HOST;
+use hyper::header::{CONTENT_LENGTH, CONTENT_TYPE, HOST};
 use hyper::service::service_fn;
 use hyper::{Request, Response, StatusCode};
 use hyper_util::rt::{TokioExecutor, TokioIo};
@@ -513,9 +513,109 @@ impl Drop for Live {
     }
 }
 
+/// Three seconds of a test card at 32 by 32 pixels, as WebM (VP8), with a tone (Opus) and
+/// without a sound track: what a browser without licensed codecs plays too.
+const CLIP_WITH_SOUND: &[u8] = include_bytes!("media/sound.webm");
+const CLIP_WITHOUT_SOUND: &[u8] = include_bytes!("media/silent.webm");
+
+/// `/videos`: a page for a real browser (see `tests/browser.rs`) with videos that start
+/// by themselves in every way a page has, and what `browser-check.js` needs to try them:
+/// `window.results` records how each `play()` ended, by the video's id. Its frames are
+/// pages of another site, `frames.tollgate.test`, as a player in a frame is.
+const VIDEOS_PAGE: &str = r#"<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Tollgate videos</title>
+</head>
+<body>
+<video id="auto" src="/videos/sound.webm" autoplay muted playsinline></video>
+<video id="loop-silent" src="/videos/silent.webm" autoplay muted loop playsinline></video>
+<video id="loop-sound" src="/videos/sound.webm" autoplay muted loop playsinline></video>
+<video id="script" src="/videos/sound.webm" muted playsinline></video>
+<video id="tapped" src="/videos/sound.webm" muted playsinline></video>
+<video id="later" src="/videos/sound.webm" muted playsinline></video>
+<button id="go" style="display:block;width:200px;height:60px">play</button>
+<button id="frame-go" style="display:block;width:200px;height:60px">frame</button>
+<div style="height:3000px"></div>
+<script>
+  const frames = 'https://frames.tollgate.test:' + location.port + '/videos/frame';
+  const early = document.createElement('iframe');
+  early.id = 'early';
+  early.src = frames + '?early';
+  document.body.appendChild(early);
+
+  window.results = {};
+  window.attempt = (id) => {
+    window.results[id] = undefined;
+    document.getElementById(id).play().then(
+      () => { window.results[id] = 'played'; },
+      (error) => { window.results[id] = error.name; });
+  };
+  window.attempt('script');
+  document.getElementById('go').addEventListener('click', () => window.attempt('tapped'));
+  // A player that fetches before it plays.
+  window.attemptLater = (id, delay) => setTimeout(() => window.attempt(id), delay);
+  document.getElementById('frame-go').addEventListener('click', () => {
+    // A player in a frame that the click brings in, set to start by itself.
+    const late = document.createElement('iframe');
+    late.id = 'late';
+    late.src = frames + '?late';
+    document.body.appendChild(late);
+    // And the frame that was there is asked to play, as a player's API is.
+    early.contentWindow.postMessage('play', '*');
+  });
+  // What reaches the page's own listeners of the frames' talk.
+  window.seen = [];
+  window.addEventListener('message', (event) => window.seen.push(JSON.stringify(event.data)));
+</script>
+</body>
+</html>
+"#;
+
+/// `/videos/frame`: the page in the frames of [`VIDEOS_PAGE`], a player that starts by
+/// itself and that plays when the page around it says `play`.
+const VIDEOS_FRAME: &str = r#"<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Tollgate videos, a frame</title>
+</head>
+<body>
+<video id="v" src="/videos/sound.webm" autoplay muted playsinline></video>
+<script>
+  const video = document.getElementById('v');
+  window.seen = [];
+  window.addEventListener('message', (event) => {
+    window.seen.push(JSON.stringify(event.data));
+    if (event.data === 'play') {
+      video.play().then(() => { window.result = 'played'; }, (error) => { window.result = error.name; });
+    }
+  });
+</script>
+</body>
+</html>
+"#;
+
+fn html(page: &'static str) -> Response<OriginBody> {
+    Response::builder()
+        .header(CONTENT_TYPE, "text/html; charset=utf-8")
+        .body(full(page))
+        .unwrap()
+}
+
+fn clip(data: &'static [u8]) -> Response<OriginBody> {
+    Response::builder()
+        .header(CONTENT_TYPE, "video/webm")
+        .header(CONTENT_LENGTH, data.len())
+        .body(full(data))
+        .unwrap()
+}
+
 /// Answers `/echo` with [`echo`], `/big` with [`big`], `/headers` with [`headers`], `/drip`
 /// with [`drip`], `/html` with [`page`], `/fixture` with [`fixture`],
-/// `/scriptlets` with [`scriptlets`], and every other request with a line
+/// `/scriptlets` with [`scriptlets`], `/videos` and what is under it with the pages and
+/// clips for videos, and every other request with a line
 /// describing it: `GET /path?q authority=host:port version=HTTP/1.1 conn=1 cookie=a=1|b=2`.
 /// `?delay=<ms>` waits before answering.
 async fn handle(
@@ -532,6 +632,10 @@ async fn handle(
         "/html" => return Ok(page(&request)),
         "/fixture" => return Ok(fixture(&request)),
         "/scriptlets" => return Ok(scriptlets(&request)),
+        "/videos" => return Ok(html(VIDEOS_PAGE)),
+        "/videos/frame" => return Ok(html(VIDEOS_FRAME)),
+        "/videos/sound.webm" => return Ok(clip(CLIP_WITH_SOUND)),
+        "/videos/silent.webm" => return Ok(clip(CLIP_WITHOUT_SOUND)),
         _ => {}
     }
     if let Some(ms) = request

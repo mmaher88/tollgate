@@ -1779,3 +1779,41 @@ The owner asked for a figure of the data saved by blocking, next to the data car
 - **Shown as an estimate.** Home's Data tile says "An estimated 46 MB saved by
   blocking" under the bytes carried, and Diagnostics says what the figure is. It is not
   shown from a tunnel that made no estimate.
+
+## Videos that do not start by themselves (2026-12-02)
+
+The owner asked whether video playback can be paused by default.
+
+- **Where it can be done.** On pages loaded through HTTPS filtering, by a script the
+  proxy adds to them. Not inside apps: an app's player is the app's own code, and all
+  the proxy could do to it is withhold the video, which is not a pause. Apps have their
+  own switch for it.
+- **The setting.** `pause_videos` in `config.json`, "Keep videos paused" in Settings,
+  off until it is turned on: it changes how pages behave. With it, `scriptlets.js`,
+  which a page loads before its own scripts, begins with `videos.js`, and every page gets
+  the element for it, with or without cosmetic filtering and whether or not the page has
+  scriptlet rules. A page on the allowlist gets nothing.
+- **The rule** is the one iOS had for every video until iOS 10 and still has in Low
+  Power Mode, so pages are written for it. A video starts when the visitor asks: within
+  five seconds of a tap, a click or a key (players fetch before they play). A finger
+  that moves to scroll is not asking, and neither is a click the page makes up. A video
+  the visitor has started may be started again by the page: after buffering, after an
+  advertisement, with the next part of a list. A refused `play()` fails with
+  `NotAllowedError`, as the browser's own refusal does, and a video that the browser
+  starts for its `autoplay` attribute is paused as it starts.
+- **What still plays.** A muted loop without a sound track is a picture that moves,
+  what GIFs became, and paused it would be a still picture with nothing to start it. A
+  camera or a call (a `MediaStream`) is not a video that plays by itself. Sound alone
+  (`<audio>`) is left alone.
+- **Frames.** A player is often in a frame of another site, and the tap that starts
+  it is on the page around it. Each frame has the script; a frame asks the page around
+  it whether its visitor has just asked, and is told of every later tap. These messages
+  are kept from the pages' own listeners.
+- **Checked in a browser.** `tooling/scripts/browser-check.sh` loads a page of videos
+  in Chromium through two proxies, one with the setting: with it the videos that start
+  by themselves are paused, in the page and in a frame of another site, a scroll and a
+  made-up click start nothing, a tap does, and without it everything plays as the page
+  says. Chromium is told to allow every start, so what stops a video is the script.
+- **Not checked.** Safari itself: the check runs in Chromium, and the script uses
+  nothing that Safari lacks, but no run has shown it there. Real sites' players, each
+  of which has ways of its own.

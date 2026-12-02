@@ -23,6 +23,12 @@
 //! Requests under [`PREFIX`] are answered here and never forwarded, so what the script
 //! posts stays on the device.
 //!
+//! The same way into a page carries one thing that is not cosmetic filtering: with
+//! `ProxyContext::pause_videos`, `scriptlets.js` begins with `videos.js`, which keeps the
+//! page's videos from starting by themselves. Every page gets the element for it then,
+//! with or without cosmetic filtering, since it has to run before the page's own scripts
+//! do.
+//!
 //! Not covered: pages loaded over plain `http://` (browsers do not say there which
 //! requests are navigations) and pages a service worker builds from files it fetched
 //! itself.
@@ -62,6 +68,9 @@ const SELECTORS: &str = "/.tollgate/1/selectors";
 const SCRIPT: &str = include_str!("page.js");
 /// The empty list in [`SCRIPT`] that a page's procedural rules take the place of.
 const PROCEDURAL: &str = "/*PROCEDURAL*/ []";
+/// The script that keeps a page's videos from starting by themselves (see `videos.js`),
+/// served at the head of `scriptlets.js`.
+const VIDEOS: &str = include_str!("videos.js");
 
 /// Largest body `selectors` reads. The script posts at most 4,000 names of at most 128
 /// bytes at a time.
@@ -102,7 +111,8 @@ struct Hide {
 }
 
 /// Answers a request under [`PREFIX`] on the origin `authority`, of the host `name`.
-/// Without cosmetic filtering, and for any other path or method there, `404`.
+/// Without cosmetic filtering, and for any other path or method there, `404`; but
+/// `scriptlets.js` is also served when only videos are to be kept from starting.
 pub(crate) async fn answer(
     ctx: &ProxyContext,
     name: &str,
@@ -110,7 +120,7 @@ pub(crate) async fn answer(
     request: Request<Incoming>,
 ) -> Response<Body> {
     let engine = ctx.filter.load();
-    let Some(engine) = engine.as_ref().filter(|_| ctx.cosmetic) else {
+    let Some(engine) = engine.as_ref().filter(|_| ctx.cosmetic || ctx.pause_videos) else {
         return status(StatusCode::NOT_FOUND);
     };
     // The page a request without a usable URL is taken to come from.
@@ -125,15 +135,15 @@ pub(crate) async fn answer(
         .and_then(|referer| referer.to_str().ok())
         .filter(|referer| same_site(referer))
         .unwrap_or(&home);
-    if request.method() == Method::GET && path == HIDE_CSS {
+    if request.method() == Method::GET && path == SCRIPTLETS_JS {
+        served(
+            "text/javascript; charset=utf-8",
+            scriptlets_js(ctx, engine, referrer),
+        )
+    } else if !ctx.cosmetic {
+        status(StatusCode::NOT_FOUND)
+    } else if request.method() == Method::GET && path == HIDE_CSS {
         served("text/css; charset=utf-8", hide_css(ctx, engine, referrer))
-    } else if request.method() == Method::GET && path == SCRIPTLETS_JS {
-        let script = if allowlisted(ctx, referrer) {
-            String::new()
-        } else {
-            engine.page_cosmetics(referrer).script
-        };
-        served("text/javascript; charset=utf-8", script)
     } else if request.method() == Method::GET && path == PAGE_JS {
         served(
             "text/javascript; charset=utf-8",
@@ -184,6 +194,23 @@ fn allowlisted(ctx: &ProxyContext, page: &str) -> bool {
     url_host(page).is_some_and(|host| ctx.policy.is_allowlisted(host))
 }
 
+/// What runs before the scripts of the page at `page`: the script that keeps videos from
+/// starting by themselves, when that is asked for, and then the page's scriptlets, with
+/// cosmetic filtering. Nothing for a page whose host is on the allowlist.
+fn scriptlets_js(ctx: &ProxyContext, engine: &FilterEngine, page: &str) -> String {
+    if allowlisted(ctx, page) {
+        return String::new();
+    }
+    let mut script = String::new();
+    if ctx.pause_videos {
+        script.push_str(VIDEOS);
+    }
+    if ctx.cosmetic {
+        script.push_str(&engine.page_cosmetics(page).script);
+    }
+    script
+}
+
 /// The stylesheet for the page at `page`: one rule for each selector, so that a selector
 /// the browser does not know costs only itself, and after them the styles the page's rules
 /// give to what a selector picks (`:style()`).
@@ -232,8 +259,9 @@ fn generic(ctx: &ProxyContext, engine: &FilterEngine, page: &str, survey: &Surve
     }
 }
 
-/// A page that gets the stylesheet and the script: the response to a browser's navigation,
-/// in a tab or in a frame, when it turns out to be HTML.
+/// A page that gets the stylesheet and the script, or the script that keeps its videos
+/// from starting, or both: the response to a browser's navigation, in a tab or in a frame,
+/// when it turns out to be HTML.
 pub(crate) struct Page {
     url: String,
     /// Lets the added elements through a Content-Security-Policy that works with nonces.
@@ -250,7 +278,7 @@ impl Page {
     /// nor, for a frame, the host of the page around it is on the allowlist, and memory is
     /// not short.
     pub(crate) fn plan<B>(ctx: &ProxyContext, url: &str, request: &mut Request<B>) -> Option<Page> {
-        if !ctx.cosmetic || ctx.filter.load().is_none() {
+        if !(ctx.cosmetic || ctx.pause_videos) || ctx.filter.load().is_none() {
             return None;
         }
         if !matches!(*request.method(), Method::GET | Method::POST) {
@@ -329,14 +357,22 @@ impl Page {
             parts.headers.remove(name);
         }
         // The page's scriptlets get an element of their own, and only when there are any:
-        // it holds the page's scripts back until it has run.
+        // it holds the page's scripts back until it has run. The script that keeps videos
+        // from starting is served with them, and every page has that one.
+        let cosmetic = ctx.cosmetic;
         let engine = ctx.filter.load();
-        let scriptlets = engine
-            .as_ref()
-            .is_some_and(|engine| !engine.page_cosmetics(&self.url).script.is_empty());
+        let scriptlets = ctx.pause_videos
+            || (cosmetic
+                && engine
+                    .as_ref()
+                    .is_some_and(|engine| !engine.page_cosmetics(&self.url).script.is_empty()));
         let stats = ctx.stats.clone();
-        let body = Injected::new(body, gzip, self.addition(scriptlets).into(), move || {
-            Stats::inc(&stats.cosmetic_pages);
+        let addition = self.addition(scriptlets, cosmetic);
+        let body = Injected::new(body, gzip, addition.into(), move || {
+            // A page counts as cleaned when it got what cleans it.
+            if cosmetic {
+                Stats::inc(&stats.cosmetic_pages);
+            }
         });
         Response::from_parts(parts, body.boxed_unsync())
     }
@@ -348,22 +384,25 @@ impl Page {
     ///
     /// With `scriptlets`, the element for the page's scriptlets comes first: a script
     /// without `async` runs before anything after it in the page, so before the page's
-    /// own scripts.
-    fn addition(&self, scriptlets: bool) -> String {
+    /// own scripts. The stylesheet and the script of cosmetic filtering follow when
+    /// `cosmetic` is set.
+    fn addition(&self, scriptlets: bool, cosmetic: bool) -> String {
         let nonce = &self.nonce;
-        let first = if scriptlets {
-            format!(
+        let mut addition = String::new();
+        if scriptlets {
+            addition.push_str(&format!(
                 "<script src=\"{SCRIPTLETS_JS}\" referrerpolicy=\"unsafe-url\" \
                  nonce=\"{nonce}\"></script>"
-            )
-        } else {
-            String::new()
-        };
-        format!(
-            "{first}<link rel=\"stylesheet\" href=\"{HIDE_CSS}\" referrerpolicy=\"unsafe-url\" \
-             nonce=\"{nonce}\"><script src=\"{PAGE_JS}\" referrerpolicy=\"unsafe-url\" \
-             nonce=\"{nonce}\" async></script>"
-        )
+            ));
+        }
+        if cosmetic {
+            addition.push_str(&format!(
+                "<link rel=\"stylesheet\" href=\"{HIDE_CSS}\" referrerpolicy=\"unsafe-url\" \
+                 nonce=\"{nonce}\"><script src=\"{PAGE_JS}\" referrerpolicy=\"unsafe-url\" \
+                 nonce=\"{nonce}\" async></script>"
+            ));
+        }
+        addition
     }
 
     fn widen_policies(&self, headers: &mut HeaderMap) {
@@ -535,17 +574,32 @@ mod tests {
                 .matches("nonce=\"0123456789abcdef0123456789abcdef\"")
                 .count()
         };
-        let addition = page.addition(false);
+        let addition = page.addition(false, true);
         assert!(addition.len() < 300, "{}", addition.len());
         assert_eq!(nonces(&addition), 2);
         assert!(addition.is_ascii());
         // With scriptlets, their element comes first, and holds the rest back: no async.
-        let with_scriptlets = page.addition(true);
+        let with_scriptlets = page.addition(true, true);
         assert!(with_scriptlets.len() < 450, "{}", with_scriptlets.len());
         assert_eq!(nonces(&with_scriptlets), 3);
         assert!(with_scriptlets.starts_with("<script src=\"/.tollgate/1/scriptlets.js\" "));
         assert!(with_scriptlets.ends_with(&addition));
         assert_eq!(with_scriptlets.matches("async").count(), 1);
+        // Without cosmetic filtering that element is all there is.
+        let alone = page.addition(true, false);
+        assert_eq!(format!("{alone}{addition}"), with_scriptlets);
+        assert_eq!(nonces(&alone), 1);
+        assert!(!alone.contains("async"));
+    }
+
+    #[test]
+    fn the_script_for_videos_is_one_statement_that_leaves_nothing_behind() {
+        // It is served in front of the page's scriptlets, which are a statement of their
+        // own: it has to end as one, and to keep its names to itself.
+        let script = VIDEOS.trim_end();
+        assert!(script.contains("\n(function () {\n  'use strict';\n"));
+        assert!(script.ends_with("})();"));
+        assert!(VIDEOS.ends_with('\n'));
     }
 
     #[test]

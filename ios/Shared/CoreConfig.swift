@@ -12,12 +12,17 @@ struct CoreConfig: Codable, Equatable {
     /// Cosmetic filtering: on pages loaded through HTTPS filtering, what the lists'
     /// cosmetic rules name is hidden (the space an ad left, a cookie notice).
     var cosmeticFiltering = true
+    /// On pages loaded through HTTPS filtering, a video does not start by itself: it
+    /// starts when it is tapped. Off until it is asked for, as in the core: it changes
+    /// how pages behave.
+    var pauseVideos = false
 
     enum CodingKeys: String, CodingKey {
         case mitmEnabled = "mitm_enabled"
         case passthrough
         case allowlist
         case cosmeticFiltering = "cosmetic_filtering"
+        case pauseVideos = "pause_videos"
     }
 
     init() {}
@@ -29,6 +34,7 @@ struct CoreConfig: Codable, Equatable {
         allowlist = try container.decodeIfPresent([String].self, forKey: .allowlist) ?? []
         // On in a config saved before the setting existed, as in the core.
         cosmeticFiltering = try container.decodeIfPresent(Bool.self, forKey: .cosmeticFiltering) ?? true
+        pauseVideos = try container.decodeIfPresent(Bool.self, forKey: .pauseVideos) ?? false
     }
 
     static let fileName = "config.json"
