@@ -2,7 +2,7 @@
 //! after connecting they do it, how often, and whether any client trusts us for the host.
 
 use tollgate_policy::{
-    Config, Decision, GRACE_SECS, PIN_LIFETIME_SECS, PassthroughReason, Policy,
+    Config, Decision, GRACE_SECS, PIN_LIFETIME_SECS, PIN_RENEW_SECS, PassthroughReason, Policy,
     REFUSAL_MEMORY_SECS, REJECTION_WINDOW_SECS, RejectionKind, SHORT_PIN_SECS, SILENT_FLOOD_RATIO,
     SILENT_FLOOD_SECONDS, SILENT_FLOOD_SECS, SILENT_HELD_BACK_LOG_SECS,
     SILENT_PROMPT_FLOOD_REFUSALS, SILENT_PROMPT_FLOOD_SECONDS, SILENT_PROMPT_MS, SILENT_REFUSALS,
@@ -44,6 +44,7 @@ fn the_rules_in_numbers() {
     assert_eq!(GRACE_SECS, 60);
     assert_eq!(SHORT_PIN_SECS, 86_400);
     assert_eq!(PIN_LIFETIME_SECS, 2_592_000);
+    assert_eq!(PIN_RENEW_SECS, 86_400);
     assert_eq!(REFUSAL_MEMORY_SECS, PIN_LIFETIME_SECS);
     assert_eq!(TRUST_MEMORY_SECS, 604_800);
     assert_eq!(SILENT_REFUSALS, 3);
@@ -86,32 +87,58 @@ fn prompt_is_less_than_three_hundred_milliseconds_after_connecting() {
 }
 
 #[test]
-fn refused_again_it_is_passed_through_for_a_day_and_then_for_thirty() {
+fn refused_again_after_its_minute_it_is_a_learned_pin_for_thirty_days() {
     let p = policy();
     let host = "api.pinned.example";
     assert!(p.record_silent_refusal(host, PROMPT, T0));
-    // Refused again once the minute is over: a learned pin, for a day.
+    // Refused again once the minute is over: a learned pin, for thirty days. Until
+    // 2026-12-03 this gave it a day, and the app failed once more the day after.
     let second = T0 + GRACE_SECS + 5;
     assert!(p.record_silent_refusal(host, PROMPT, second));
     assert_eq!(p.learned_pins(), [(host.to_string(), second)]);
-    assert!(passed(&p, host, second + SHORT_PIN_SECS - 1));
-    assert!(!passed(&p, host, second + SHORT_PIN_SECS));
-    // And again after the day: for thirty.
-    let third = second + SHORT_PIN_SECS + 3_600;
+    assert!(passed(&p, host, second + SHORT_PIN_SECS));
+    assert!(passed(&p, host, second + PIN_LIFETIME_SECS - 1));
+    assert!(!passed(&p, host, second + PIN_LIFETIME_SECS));
+    // It stays there: not used for thirty days and refused after them, it gets thirty
+    // more at once.
+    let third = second + PIN_LIFETIME_SECS + 10;
     assert!(p.record_silent_refusal(host, PROMPT, third));
     assert_eq!(p.learned_pins(), [(host.to_string(), third)]);
     assert!(passed(&p, host, third + PIN_LIFETIME_SECS - 1));
-    assert!(!passed(&p, host, third + PIN_LIFETIME_SECS));
-    // It stays there: refused after the thirty days, it gets thirty more at once.
-    let fourth = third + PIN_LIFETIME_SECS + 10;
-    assert!(p.record_silent_refusal(host, PROMPT, fourth));
-    assert!(passed(&p, host, fourth + PIN_LIFETIME_SECS - 1));
+}
+
+#[test]
+fn the_chatgpt_app_on_the_third_of_december_fails_once_less_for_each_host() {
+    // The device log of 2026-12-03, in seconds from 13:00:58. ws.chatgpt.com had been
+    // refused once on a day before and was refused again; chatgpt.com was refused for the
+    // first time at 13:06:46 and again at 13:40:55, which gave it a day, so that it was
+    // due to fail once more the day after.
+    let p = policy();
+    let (socket, site) = ("ws.assistant.example", "assistant.example");
+    let day = 86_400;
+    assert!(p.record_silent_refusal(socket, PROMPT, T0 - day));
+    assert!(p.record_silent_refusal(socket, PROMPT, T0));
+    assert!(p.record_silent_refusal(site, PROMPT, T0 + 348));
+    assert!(p.record_silent_refusal(site, PROMPT, T0 + 2_397));
+    assert_eq!(hosts(&p), [site, socket]);
+    // The app in use on each of the next sixty days: nothing is refused again.
+    for days in 1..=60 {
+        let now = T0 + days * day;
+        for host in [socket, site] {
+            let passed = Decision::Passthrough(PassthroughReason::LearnedPin);
+            assert_eq!(
+                p.classify_connection(host, now),
+                passed,
+                "{host}, day {days}"
+            );
+        }
+    }
 }
 
 #[test]
 fn a_host_is_remembered_for_thirty_days_after_its_passthrough_ran_out() {
-    // An app opened for a moment, and again a month later: the second refusal still moves
-    // its host up.
+    // An app opened for a moment, and again a month later: the second refusal still makes
+    // its host a learned pin.
     let p = policy();
     let host = "api.pinned.example";
     assert!(p.record_silent_refusal(host, PROMPT, T0));
@@ -279,16 +306,17 @@ fn a_handshake_takes_back_what_single_refusals_taught() {
     p.record_intercepted_handshake(site, T0 + GRACE_SECS + 10);
     assert_eq!(p.learned_pins_json(), NOTHING);
 
-    // The same after a day's passthrough that two single refusals made.
+    // The same after the thirty days that two single refusals made, when nothing used
+    // them.
     let p = policy();
     assert!(p.record_silent_refusal(site, PROMPT, T0));
     let second = T0 + GRACE_SECS;
     assert!(p.record_silent_refusal(site, PROMPT, second));
     assert_eq!(hosts(&p), [site]);
-    p.record_intercepted_handshake(site, second + SHORT_PIN_SECS);
+    p.record_intercepted_handshake(site, second + PIN_LIFETIME_SECS);
     assert_eq!(p.learned_pins_json(), NOTHING);
     // And the site, which a client trusts now, is not passed through for one refusal.
-    let later = second + SHORT_PIN_SECS + REJECTION_WINDOW_SECS + 1;
+    let later = second + PIN_LIFETIME_SECS + REJECTION_WINDOW_SECS + 1;
     assert!(!p.record_silent_refusal(site, PROMPT, later));
     assert!(!passed(&p, site, later));
 }
@@ -527,12 +555,13 @@ fn what_refusals_taught_is_saved_with_its_step_and_pending_refusals_are_not() {
     ));
     // The pending refusals are gone: the third second does not learn.
     assert!(!restored.record_silent_refusal("pending.example", LATE, T0 + 12));
-    // The steps go on from where they were.
+    // The steps go on from where they were: each is a learned pin when it is refused
+    // again.
     assert!(restored.record_silent_refusal("grace.example", PROMPT, T0 + GRACE_SECS));
     assert!(passed(
         &restored,
         "grace.example",
-        T0 + GRACE_SECS + SHORT_PIN_SECS - 1
+        T0 + GRACE_SECS + PIN_LIFETIME_SECS - 1
     ));
     let next = T0 + 2 + SHORT_PIN_SECS;
     assert!(restored.record_silent_refusal("day.example", PROMPT, next));
@@ -692,8 +721,8 @@ fn many_hosts_refused_once_stay_bounded() {
     assert!(!json.contains("\"h0.example\""));
     assert_eq!(hosts(&p), ["pin.example"]);
     assert!(passed(&p, "h2999.example", T0 + 2_999));
-    // A host passed through for a day is never dropped for hosts in their minute, and
-    // the ones whose minute is over go before the ones still in it.
+    // A learned pin is never dropped for hosts in their minute, and the ones whose minute
+    // is over go before the ones still in it.
     let p = policy();
     assert!(p.record_silent_refusal("app.example", PROMPT, T0));
     assert!(p.record_silent_refusal("app.example", PROMPT, T0 + GRACE_SECS));

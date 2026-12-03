@@ -61,8 +61,10 @@ pub struct LearnedPin {
     pub learned_at: u64,
 }
 
-/// The learned pins to show the owner now (see `Policy::learned_pins_at`). A host passed
-/// through for a minute on its way to being one is not listed.
+/// The learned pins to show the owner now, which are the ones in force (see
+/// `Policy::learned_pins_at`): the app shows them as they are, since how long one lasts
+/// depends on its use and not on when it was learned. A host passed through for a minute
+/// on its way to being one is not listed.
 pub(crate) fn learned_pins(policy: &Policy) -> Vec<LearnedPin> {
     policy
         .learned_pins_at(tollgate_common::clock::unix_secs())

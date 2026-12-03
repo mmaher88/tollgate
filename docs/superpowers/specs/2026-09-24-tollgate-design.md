@@ -1817,3 +1817,87 @@ The owner asked whether video playback can be paused by default.
 - **Not checked.** Safari itself: the check runs in Chromium, and the script uses
   nothing that Safari lacks, but no run has shown it there. Real sites' players, each
   of which has ways of its own.
+
+## Learned pins that stay learned (2026-12-03)
+
+The owner reported "Learned pins not working again" from build 83, 28 seconds after the
+ChatGPT app had failed. Where this section disagrees with "Pin learning without the
+vetoes", it wins: the day between the minute and the thirty days is gone for single
+refusals, and a pin that is used no longer runs out.
+
+- **What the log shows.** The report holds the tunnel's log from 2026-12-02 20:51 to
+  2026-12-03 15:15.
+  - The rules passed a host through 12 times: 5 times for a first prompt refusal, 7 times
+    for a further one after the passthrough had run out. Every one is a host that an
+    app talks to (ChatGPT's, Facebook's, a carrier's, a payment app's, a robot vacuum's,
+    an SDK's and one more). No site in a browser was learned, and nothing was held back.
+  - Each of the 12 lines is a connection that failed in an app. The ChatGPT app failed
+    four times in one afternoon: 13:00:58 on `ws.chatgpt.com` (its second refusal, a
+    day), 13:06:46 on `chatgpt.com` (its first, a minute), 13:40:55 on `chatgpt.com`
+    again (a day), 15:14:59 on `codex-cloud-backend.chatgpt.com` (its third, thirty
+    days). Each host had been learned before in the app's sense: refused, and then
+    passed through.
+- **Why.** The steps of 2026-11-29 were made to keep a wrong guess short, and counted
+  what a wrong guess costs in filtering. What a right guess costs they did not count: a
+  host goes up a step only by failing its app once more, so an app with n pinned hosts
+  failed 3n times on its way in, spread over days by the day's step, and n times more
+  every 30 days, when each pin ran out in order to find out whether the app still pins
+  the host, which is found out by failing it. For the owner that is an app that keeps
+  breaking although its hosts are in the list.
+- **A host refused again is a learned pin.** A host whose passthrough ran out and that
+  is refused again within 30 days of that, in any of the ways that count, is passed
+  through for 30 days: it was refused, worked while it was passed through, and was
+  refused as soon as it was filtered again. So a single prompt refusal gives a minute
+  and the next one 30 days; the day is left for the first time refusals are dense
+  enough to learn from (three different seconds, or a flood), since those can be a
+  client that trusts us and keeps losing a race to cellular, and the next refusal after
+  that day makes the pin. An app fails twice for each of its hosts, a minute or more
+  apart, and not again.
+- **A pin that is used is kept.** `Policy::classify_connection`, which the proxy asks
+  for each `CONNECT` and for the name in each client hello, notes a connection that a
+  learned pin passes through as the pin's last use, and its 30 days count from there.
+  A use is noted when the last one noted, or the learning, is a day ago
+  (`PIN_RENEW_SECS`), so a host in constant use changes `learned-pins.json` once a day.
+  A pin nobody uses for 30 days runs out as before, is remembered for 30 more, and is a
+  pin again at its next refusal. `Policy::classify`, for everything that only asks,
+  notes nothing. The minute and the day are not kept by use: those are the times in
+  which a wrong guess is found out.
+- **Only what a host's own clients taught.** A pin learned from an upstream failure
+  runs out 30 days after it was learned, used or not. A network that intercepts HTTPS
+  can teach a wrong one for a site in a browser, the rules against that (a burst, a
+  network change) do not catch a single host, and such a pin must not last for as long
+  as the site is visited.
+- **Saved.** A pin or a record gets `"used_at"` once a use was noted, and
+  `"upstream":true` when an upstream failure taught it. A build from before reads
+  neither, and lets a pin run out 30 days after it was learned.
+- **What the phone holds already.** A record on the day's step without strong evidence
+  can only be a host that two single refusals put there, which is a learned pin by the
+  new rule. It is read as one, also when its day had run out and been noted: by the log
+  that is `chatgpt.com` and three hosts of other apps on the phone, each of which would
+  have failed once more. A host whose minute had run out becomes a pin at its next
+  refusal.
+- **Bundled.** `ws.chatgpt.com` and `codex-cloud-backend.chatgpt.com` join the ChatGPT
+  app's hosts under the apps that refuse silently: by their names a WebSocket and the
+  calls of the app's coding agent, neither the address of a page. `chatgpt.com`, the
+  site in a browser, is still left to pin learning, which now keeps it while the app is
+  used.
+- **Settings.** Learned pins lists what the core lists, which is what is in force. The
+  app no longer leaves out a pin learned more than 30 days ago, since its date says when
+  it was learned and not how long it lasts. The text under the list says that a host
+  stays while it is in use and for 30 days after.
+- **In the log.** `the learned certificate pin for <host> is still in use: keeping it
+  for 30 days from now`, at most once a day for each pin. The line for a second single
+  refusal ends in `30 days`.
+- **Replayed on the log.** Of the ChatGPT app's four failures of that afternoon, the two
+  on the hosts that are bundled now would not have happened. The two on `chatgpt.com`
+  would: the first is how a host is found, the second is the proof. The third, due the
+  day after, and the one every 30 days are gone, for every app.
+- **Limits.** A wrong pin on a host in constant use no longer runs out by itself. It
+  takes two prompt hang-ups on a host, each with no handshake completed for it as far as
+  the tunnel remembers and none between them, which the log has not shown for any site;
+  it shows in Settings and can be forgotten there. A host that shares its name with
+  pages a browser loads, as `chatgpt.com` does, is harder to learn after a browser has
+  been there, as before: a handshake takes back a minute that ran out, and for 7 days
+  (or until the tunnel restarts) only dense refusals count. Once it is a pin, use keeps
+  it. Each new host still fails twice. Nothing was measured on the phone: the rules are
+  checked by tests only.

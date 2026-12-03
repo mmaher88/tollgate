@@ -99,7 +99,9 @@ pub(crate) async fn connect(state: &Arc<State>, request: Request<Incoming>) -> R
         });
         return status(StatusCode::OK);
     }
-    if let Decision::Passthrough(reason) = state.ctx.policy.classify(&host, unix_secs()) {
+    // A connection, and so a use of what the policy learned about the host.
+    let decision = state.ctx.policy.classify_connection(&host, unix_secs());
+    if let Decision::Passthrough(reason) = decision {
         let Some(slot) = passthrough_slot(state) else {
             log::debug!("CONNECT {host}:{port}: too many passthrough tunnels");
             return status(StatusCode::SERVICE_UNAVAILABLE);
@@ -235,7 +237,8 @@ where
         if let Some(by) = domain_blocked_by(&state.ctx, &name) {
             return blocked_plan(state, name, &hello, by).await;
         }
-        if let Decision::Passthrough(reason) = state.ctx.policy.classify(&name, unix_secs()) {
+        let decision = state.ctx.policy.classify_connection(&name, unix_secs());
+        if let Decision::Passthrough(reason) = decision {
             return Plan::Tunnel(format!("{reason:?} for {name}"));
         }
     }

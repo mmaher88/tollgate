@@ -6,7 +6,7 @@
 use std::sync::Mutex;
 
 use log::{Level, LevelFilter, Log, Metadata, Record};
-use tollgate_policy::{Config, GRACE_SECS, Policy, SHORT_PIN_SECS, SILENT_HELD_BACK_LOG_SECS};
+use tollgate_policy::{Config, GRACE_SECS, PIN_RENEW_SECS, Policy, SILENT_HELD_BACK_LOG_SECS};
 
 const T0: u64 = 1_790_000_000;
 
@@ -124,7 +124,7 @@ fn what_is_learned_and_what_is_held_back_is_logged() {
     );
 
     // An app's own host, which no client trusts: its first prompt refusal passes it
-    // through for a minute, the next after that for a day, the third for thirty.
+    // through for a minute, and the next after that makes it a learned pin.
     let own = "api.pinned.example";
     assert!(p.record_silent_refusal(own, PROMPT, T0));
     assert_eq!(
@@ -135,14 +135,28 @@ fn what_is_learned_and_what_is_held_back_is_logged() {
              hangs up again after that"
         )]
     );
-    assert!(p.record_silent_refusal(own, PROMPT, T0 + GRACE_SECS));
-    assert!(p.record_silent_refusal(own, PROMPT, T0 + GRACE_SECS + SHORT_PIN_SECS));
+    let learned = T0 + GRACE_SECS;
+    assert!(p.record_silent_refusal(own, PROMPT, learned));
     assert_eq!(
         take(),
-        ["24 hours", "30 days"].map(|time| format!(
+        [format!(
             "learned certificate pin for {own}: it hung up on our certificate again, 20 ms \
-             after connecting, once its passthrough had run out: passing it through for {time}"
-        ))
+             after connecting, once its passthrough had run out: passing it through for 30 \
+             days"
+        )]
+    );
+    // The app in use: said once a day, when the use is noted.
+    p.classify_connection(own, learned + PIN_RENEW_SECS - 1);
+    p.classify(own, learned + PIN_RENEW_SECS);
+    assert!(take().is_empty());
+    p.classify_connection(own, learned + PIN_RENEW_SECS);
+    p.classify_connection(own, learned + PIN_RENEW_SECS + 1);
+    assert_eq!(
+        take(),
+        [format!(
+            "the learned certificate pin for {own} is still in use: keeping it for 30 days \
+             from now"
+        )]
     );
 
     // Late refusals in three different seconds.

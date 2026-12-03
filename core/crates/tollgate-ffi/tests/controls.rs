@@ -14,7 +14,24 @@ use tollgate_ffi::{
     forget_stored_pins, stored_learned_pins, validate_host_pattern,
 };
 
-const PINS: &str = r#"{"version":1,"pins":[{"host":"b.example","learned_at":5},{"host":"a.example","learned_at":7}]}"#;
+/// A pins file with two pins, and the time `at` that they were learned 5 and 7 seconds
+/// after: an hour ago, since only the pins in force are listed.
+fn pins() -> (String, u64) {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let at = now - 3_600;
+    let json = format!(
+        concat!(
+            r#"{{"version":1,"pins":[{{"host":"b.example","learned_at":{}}},"#,
+            r#"{{"host":"a.example","learned_at":{}}}]}}"#
+        ),
+        at + 5,
+        at + 7
+    );
+    (json, at)
+}
 
 fn pin(host: &str, learned_at: u64) -> LearnedPin {
     LearnedPin {
@@ -191,27 +208,59 @@ fn learned_pins_come_sorted_from_the_engine() {
             .learned_pins()
             .is_empty()
     );
-    std::fs::write(dir.path().join(LEARNED_PINS_FILE), PINS).unwrap();
+    let (pins, at) = pins();
+    std::fs::write(dir.path().join(LEARNED_PINS_FILE), pins).unwrap();
     let engine = Engine::new("{}".to_string(), path(&dir)).unwrap();
     assert_eq!(
         engine.learned_pins(),
-        [pin("a.example", 7), pin("b.example", 5)]
+        [pin("a.example", at + 7), pin("b.example", at + 5)]
     );
+}
+
+#[test]
+fn only_the_pins_in_force_are_listed() {
+    // One learned forty days ago and used ten days ago, one learned forty days ago and
+    // not used since, and one that an upstream failure taught, used or not.
+    let now = pins().1 + 3_600;
+    let day = 86_400;
+    let old = now - 40 * day;
+    let json = format!(
+        concat!(
+            r#"{{"version":1,"pins":["#,
+            r#"{{"host":"unused.example","learned_at":{0}}},"#,
+            r#"{{"host":"upstream.example","learned_at":{0},"used_at":{1},"upstream":true}},"#,
+            r#"{{"host":"used.example","learned_at":{0},"used_at":{1}}}]}}"#
+        ),
+        old,
+        now - 10 * day
+    );
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join(LEARNED_PINS_FILE), &json).unwrap();
+    let listed = vec![pin("used.example", old)];
+    assert_eq!(stored_learned_pins(path(&dir)), Ok(listed.clone()));
+    let engine = Engine::new("{}".to_string(), path(&dir)).unwrap();
+    assert_eq!(engine.learned_pins(), listed);
+    // The file keeps what it holds.
+    assert_eq!(engine.learned_pins_json(), json);
 }
 
 #[test]
 fn forget_pins_saves_the_file_at_once() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join(LEARNED_PINS_FILE);
-    std::fs::write(&file, PINS).unwrap();
+    let (pins, at) = pins();
+    std::fs::write(&file, pins).unwrap();
     let engine = Engine::new("{}".to_string(), path(&dir)).unwrap();
 
     assert_eq!(engine.forget_pins(hosts(&["A.Example.", "x.example"])), 1);
-    assert_eq!(engine.learned_pins(), [pin("b.example", 5)]);
+    assert_eq!(engine.learned_pins(), [pin("b.example", at + 5)]);
     let saved = std::fs::read_to_string(&file).unwrap();
     assert_eq!(
         saved,
-        r#"{"version":1,"pins":[{"host":"b.example","learned_at":5}]}"#
+        format!(
+            r#"{{"version":1,"pins":[{{"host":"b.example","learned_at":{}}}]}}"#,
+            at + 5
+        )
     );
     assert_eq!(saved, engine.learned_pins_json());
     assert_private(&file);
@@ -224,7 +273,7 @@ fn forget_pins_saves_the_file_at_once() {
 fn forget_pins_works_while_running() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join(LEARNED_PINS_FILE);
-    std::fs::write(&file, PINS).unwrap();
+    std::fs::write(&file, pins().0).unwrap();
     let engine = Engine::new(closed_upstream_config(), path(&dir)).unwrap();
     engine.start(sink().0).unwrap();
     assert_eq!(engine.forget_pins(hosts(&["a.example", "b.example"])), 2);
@@ -258,10 +307,11 @@ fn stored_learned_pins_reads_the_file() {
     let missing = dir.path().join("missing").to_str().unwrap().to_string();
     assert_eq!(stored_learned_pins(missing), Ok(Vec::new()));
 
-    std::fs::write(dir.path().join(LEARNED_PINS_FILE), PINS).unwrap();
+    let (pins, at) = pins();
+    std::fs::write(dir.path().join(LEARNED_PINS_FILE), pins).unwrap();
     assert_eq!(
         stored_learned_pins(path(&dir)),
-        Ok(vec![pin("a.example", 7), pin("b.example", 5)])
+        Ok(vec![pin("a.example", at + 7), pin("b.example", at + 5)])
     );
 
     std::fs::write(dir.path().join(LEARNED_PINS_FILE), "not json").unwrap();
@@ -276,22 +326,26 @@ fn forget_stored_pins_rewrites_the_file_like_the_engine() {
     assert_eq!(forget_stored_pins(path(&dir), hosts(&["a.example"])), Ok(0));
     assert!(!file.exists(), "a missing file is not created");
 
-    std::fs::write(&file, PINS).unwrap();
+    let (pins, at) = pins();
+    std::fs::write(&file, pins).unwrap();
     assert_eq!(
         forget_stored_pins(path(&dir), hosts(&["B.EXAMPLE.", "none.example"])),
         Ok(1)
     );
     assert_eq!(
         std::fs::read_to_string(&file).unwrap(),
-        r#"{"version":1,"pins":[{"host":"a.example","learned_at":7}]}"#
+        format!(
+            r#"{{"version":1,"pins":[{{"host":"a.example","learned_at":{}}}]}}"#,
+            at + 7
+        )
     );
     assert_private(&file);
     assert_eq!(
         stored_learned_pins(path(&dir)),
-        Ok(vec![pin("a.example", 7)])
+        Ok(vec![pin("a.example", at + 7)])
     );
     let engine = Engine::new("{}".to_string(), path(&dir)).unwrap();
-    assert_eq!(engine.learned_pins(), [pin("a.example", 7)]);
+    assert_eq!(engine.learned_pins(), [pin("a.example", at + 7)]);
 
     assert_eq!(forget_stored_pins(path(&dir), hosts(&["b.example"])), Ok(0));
     assert_eq!(forget_stored_pins(path(&dir), hosts(&["a.example"])), Ok(1));
@@ -311,7 +365,8 @@ fn forget_stored_pins_rewrites_the_file_like_the_engine() {
 fn forget_stored_pins_reports_write_errors() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join(LEARNED_PINS_FILE);
-    std::fs::write(&file, PINS).unwrap();
+    let pins = pins().0;
+    std::fs::write(&file, &pins).unwrap();
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -321,7 +376,7 @@ fn forget_stored_pins_reports_write_errors() {
         if !writable {
             let error = forget_stored_pins(path(&dir), hosts(&["a.example"])).unwrap_err();
             assert!(matches!(error, TollgateError::Io { .. }), "{error:?}");
-            assert_eq!(std::fs::read_to_string(&file).unwrap(), PINS);
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), pins);
         }
         std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
     }
@@ -370,7 +425,8 @@ fn forget_stored_pins_leaves_the_file_alone_when_nothing_is_removed() {
     assert_eq!(forget_stored_pins(path(&dir), hosts(&["a.example"])), Ok(0));
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "not json");
     // Nor is a file whose pins are all kept rewritten.
-    std::fs::write(&file, PINS).unwrap();
+    let pins = pins().0;
+    std::fs::write(&file, &pins).unwrap();
     assert_eq!(forget_stored_pins(path(&dir), hosts(&["x.example"])), Ok(0));
-    assert_eq!(std::fs::read_to_string(&file).unwrap(), PINS);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), pins);
 }

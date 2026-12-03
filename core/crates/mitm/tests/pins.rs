@@ -88,6 +88,56 @@ async fn two_certificate_rejections_make_a_learned_pin() {
 }
 
 #[tokio::test]
+async fn a_connection_that_a_learned_pin_passes_through_is_noted_as_its_use() {
+    let ca = Arc::new(CertAuthority::generate("Tollgate Test CA").unwrap());
+    let origin_ca = Arc::new(CertAuthority::generate("Origin CA").unwrap());
+    let origin = tls_origin::https(origin_ca.clone(), &[b"h2", b"http/1.1"]).await;
+    // Two pins learned two days ago, and one learned now.
+    let now = tollgate_common::clock::unix_secs();
+    let learned = now - 2 * 86_400;
+    let pins = format!(
+        concat!(
+            r#"{{"version":1,"pins":[{{"host":"app.tollgate.test","learned_at":{0}}},"#,
+            r#"{{"host":"localhost","learned_at":{0}}},"#,
+            r#"{{"host":"new.tollgate.test","learned_at":{1}}}]}}"#
+        ),
+        learned, now
+    );
+    let mut ctx = proxy::context(ca, &Config::default(), None);
+    ctx.policy = Arc::new(tollgate_policy::Policy::new(&Config::default(), Some(&pins)).unwrap());
+    let proxy = proxy::start(ctx, tls_origin::trusting(&origin_ca)).await;
+    let pinned = tls_config(&[&origin_ca], &[b"h2", b"http/1.1"]);
+    let saved = || proxy.ctx.policy.learned_pins_json();
+    let used = |host: &str| {
+        let pin = format!(r#"{{"host":"{host}","learned_at":{learned},"used_at":"#);
+        saved().contains(&pin)
+    };
+    assert_eq!(saved(), pins);
+
+    // Named by the client's hello, behind an address.
+    let target = format!("127.0.0.1:{}", origin.port());
+    let tcp = connect(proxy.addr, &target).await;
+    let tls1 = tls(tcp, pinned.clone(), "app.tollgate.test").await.unwrap();
+    assert_eq!(peer_issuer(&tls1), ORIGIN);
+    assert!(used("app.tollgate.test"), "{}", saved());
+    assert!(!used("localhost"), "{}", saved());
+
+    // Named by the CONNECT itself.
+    let tcp = connect(proxy.addr, &format!("localhost:{}", origin.port())).await;
+    let tls2 = tls(tcp, pinned.clone(), "localhost").await.unwrap();
+    assert_eq!(peer_issuer(&tls2), ORIGIN);
+    assert!(used("localhost"), "{}", saved());
+
+    // A pin learned today has its thirty days ahead of it: nothing to note.
+    let tcp = connect(proxy.addr, &target).await;
+    let tls3 = tls(tcp, pinned, "new.tollgate.test").await.unwrap();
+    assert_eq!(peer_issuer(&tls3), ORIGIN);
+    assert!(saved().contains(&format!(
+        r#"{{"host":"new.tollgate.test","learned_at":{now}}}"#
+    )));
+}
+
+#[tokio::test]
 async fn closing_after_the_handshake_is_only_counted() {
     let s = setup(Duration::from_secs(60)).await;
     let trusted = tls_config(&[&s.ca], &[b"h2", b"http/1.1"]);

@@ -23,7 +23,7 @@ fn the_groups_make_up_the_bundled_list_in_order() {
         .collect();
     assert_eq!(joined, bundled_passthrough());
     let sizes = BundledGroup::ALL.map(|group| group.patterns().len());
-    assert_eq!(sizes, [24, 183, 423, 12, 6, 6, 3, 4]);
+    assert_eq!(sizes, [24, 183, 423, 14, 6, 6, 3, 4]);
 }
 
 #[test]
@@ -84,7 +84,7 @@ fn every_entry_is_a_canonical_pattern() {
 fn entries_are_unique_and_the_snapshot_is_complete() {
     let unique: HashSet<&str> = bundled_passthrough().iter().copied().collect();
     assert_eq!(unique.len(), bundled_passthrough().len());
-    assert_eq!(bundled_passthrough().len(), 661);
+    assert_eq!(bundled_passthrough().len(), 663);
 }
 
 #[test]
@@ -138,8 +138,15 @@ fn covers_apps_that_refuse_our_certificate_silently() {
         "auth.openai.com",
         "ios.chat.openai.com",
         "persistent.oaistatic.com",
+        // And from the one of 2026-12-03.
+        "ws.chatgpt.com",
+        "codex-cloud-backend.chatgpt.com",
     ] {
         assert!(bundled_matches(host), "{host}");
+    }
+    // The site in a browser is left to pin learning.
+    for host in ["chatgpt.com", "www.chatgpt.com", "cdn.chatgpt.com"] {
+        assert!(!bundled_matches(host), "{host}");
     }
 }
 

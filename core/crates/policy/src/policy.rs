@@ -28,24 +28,38 @@ use crate::{Config, HostPattern, PolicyError, bundled_passthrough};
 /// Silent refusals are counted over the same window (see [`SILENT_REFUSALS`]), and a
 /// client's completed handshake guards the host for as long.
 pub const REJECTION_WINDOW_SECS: u64 = 10 * 60;
-/// A learned pin is kept for this long after it was learned.
+/// A learned pin is kept for this long after it was learned, and one that clients' refusals
+/// taught for this long after it was last used (see [`PIN_RENEW_SECS`]).
 pub const PIN_LIFETIME_SECS: u64 = 30 * 24 * 60 * 60;
+/// A learned pin that is used does not run out. Each time it ran out, the app that pins
+/// the host failed once more before the host was learned again: a device log of 2026-12-03
+/// (a problem report from build 83, "Learned pins not working again") has the ChatGPT app
+/// failing four times in one afternoon, on three hosts, each of them learned before. So a
+/// connection that a learned pin passes through (see [`Policy::classify_connection`]) is
+/// noted as its last use, and the pin's [`PIN_LIFETIME_SECS`] count from there. A use is
+/// noted only when the last one noted, or the learning, is this long ago: a host in
+/// constant use changes what is saved once a day.
+///
+/// Only what the host's own clients taught is kept this way. A pin learned from an
+/// upstream failure runs out as before, since a network that intercepts HTTPS can teach a
+/// wrong one, which must not last for as long as the host is visited.
+pub const PIN_RENEW_SECS: u64 = 24 * 60 * 60;
 /// How long a host is passed through after the weakest evidence that an app pins it: one
 /// prompt silent refusal of a host that no client has been seen to trust (see
 /// [`SILENT_PROMPT_MS`]). Long enough for the app's retry, also one a person starts by
 /// hand, and for the next hosts the app goes on to; short enough that a hang-up with
 /// another cause costs the host's filtering for a minute. Refused again once the minute
-/// is over, the host is passed through for [`SHORT_PIN_SECS`], and then for
-/// [`PIN_LIFETIME_SECS`].
+/// is over, the host is a learned pin, passed through for [`PIN_LIFETIME_SECS`].
 pub const GRACE_SECS: u64 = 60;
-/// How long a host is passed through at the step between [`GRACE_SECS`] and
-/// [`PIN_LIFETIME_SECS`]: a second prompt refusal after the minute of grace, or the first
-/// time refusals are dense enough to learn from (see [`SILENT_REFUSALS`] and
-/// [`SILENT_FLOOD_SECS`]). A day keeps an app working through its use, and a wrong guess
-/// from lasting a month.
+/// How long a host is passed through the first time refusals are dense enough to learn
+/// from (see [`SILENT_REFUSALS`] and [`SILENT_FLOOD_SECS`]). Those can be a client that
+/// trusts us and keeps losing a race to another network, so a day keeps an app working
+/// through its use, and a wrong guess from lasting a month. Refused again once the day is
+/// over, the host is a learned pin.
 pub const SHORT_PIN_SECS: u64 = 24 * 60 * 60;
-/// A host refused again within this long after its passthrough ran out moves up a step
-/// instead of starting over, so an app used for a moment every few days still gets there.
+/// A host refused again within this long after its passthrough ran out becomes a learned
+/// pin instead of starting over, so an app used for a moment every few days still gets
+/// there.
 pub const REFUSAL_MEMORY_SECS: u64 = PIN_LIFETIME_SECS;
 /// A client's completed handshake with our certificate is remembered for this long, in
 /// memory only (the names are those of the sites visited, and are not written to disk): a
@@ -235,9 +249,9 @@ fn within(at: u64, now: u64, max_age: u64) -> bool {
     at <= now.saturating_add(CLOCK_TOLERANCE_SECS) && now.saturating_sub(at) <= max_age
 }
 
-/// The steps a host goes up as its clients keep refusing our certificate: passed through
-/// for [`GRACE_SECS`], for [`SHORT_PIN_SECS`], and as a learned pin for
-/// [`PIN_LIFETIME_SECS`].
+/// The steps of a host whose clients refuse our certificate: passed through for
+/// [`GRACE_SECS`] or for [`SHORT_PIN_SECS`] by what it was first refused with, and as a
+/// learned pin for [`PIN_LIFETIME_SECS`] once it is refused again after that.
 const GRACE: u8 = 1;
 const SHORT_PIN: u8 = 2;
 const PIN: u8 = 3;
@@ -265,8 +279,8 @@ fn passthrough_time(level: u8) -> &'static str {
 }
 
 /// What the refusals of one host have taught: it is passed through from `at` for the time
-/// of its `level`, and remembered for [`REFUSAL_MEMORY_SECS`] after that, so that the next
-/// refusal moves it up.
+/// of its `level` (a learned pin that is used, from its last use), and remembered for
+/// [`REFUSAL_MEMORY_SECS`] after that, so that the next refusal makes it a learned pin.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Entry {
     /// [`GRACE`], [`SHORT_PIN`] or [`PIN`].
@@ -280,16 +294,40 @@ struct Entry {
     /// Whether the passthrough had run out when the policy last looked, which is when it
     /// stops being listed as a learned pin.
     lapsed: bool,
+    /// When a client last used the passthrough of a learned pin, as far as that was noted
+    /// (see [`PIN_RENEW_SECS`]); 0 while none was.
+    used: u64,
+    /// Whether it is a pin learned from an upstream failure, which use does not keep.
+    upstream: bool,
 }
 
 impl Entry {
-    /// A learned pin, as the rules older than the steps make at once.
+    /// A learned pin, as an alert makes at once.
     fn pin(at: u64) -> Entry {
         Entry {
             level: PIN,
             at,
             strong: true,
             lapsed: false,
+            used: 0,
+            upstream: false,
+        }
+    }
+
+    /// Whether use keeps it: a learned pin that the host's own clients taught.
+    fn kept_by_use(self) -> bool {
+        self.level == PIN && !self.upstream
+    }
+
+    /// The time its passthrough counts from at `now`: when it was learned, or its last
+    /// use where use keeps it. A use noted further ahead of the clock than
+    /// [`CLOCK_TOLERANCE_SECS`] was noted while the clock was wrong, and does not count.
+    fn since(self, now: u64) -> u64 {
+        let used = self.used <= now.saturating_add(CLOCK_TOLERANCE_SECS);
+        if self.kept_by_use() && used {
+            self.at.max(self.used)
+        } else {
+            self.at
         }
     }
 
@@ -298,14 +336,21 @@ impl Entry {
     /// that a clock set back does not turn a minute of grace into an hour.
     fn live(self, now: u64) -> bool {
         let lasts = passthrough_secs(self.level);
-        let ahead = self.at.saturating_sub(now);
-        ahead <= CLOCK_TOLERANCE_SECS.min(lasts) && now.saturating_sub(self.at) < lasts
+        let since = self.since(now);
+        let ahead = since.saturating_sub(now);
+        ahead <= CLOCK_TOLERANCE_SECS.min(lasts) && now.saturating_sub(since) < lasts
     }
 
     /// Whether the passthrough has run out, not so long ago that it is forgotten.
     fn remembered(self, now: u64) -> bool {
         let kept = passthrough_secs(self.level).saturating_add(REFUSAL_MEMORY_SECS);
-        !self.live(now) && within(self.at, now, kept)
+        !self.live(now) && within(self.since(now), now, kept)
+    }
+
+    /// Whether a connection passed through at `now` is to be noted as the last use (see
+    /// [`PIN_RENEW_SECS`]).
+    fn renews(self, now: u64) -> bool {
+        self.kept_by_use() && now.saturating_sub(self.since(now)) >= PIN_RENEW_SECS
     }
 
     /// Whether the host is listed as a learned pin: passed through for a day or more, and
@@ -451,6 +496,26 @@ impl Learning {
         self.entries.get(host).is_some_and(|entry| entry.live(now))
     }
 
+    /// [`Learning::passed_through`] for a connection that is being opened, which keeps a
+    /// learned pin (see [`PIN_RENEW_SECS`]).
+    fn passes_through(&mut self, host: &str, now: u64) -> bool {
+        let Some(entry) = self.entries.get_mut(host) else {
+            return false;
+        };
+        if !entry.live(now) {
+            return false;
+        }
+        if entry.renews(now) {
+            log::info!(
+                "the learned certificate pin for {host} is still in use: keeping it for {} \
+                 from now",
+                passthrough_time(PIN)
+            );
+            entry.used = now;
+        }
+        true
+    }
+
     /// Forgets what was pending for `host`, which is being learned.
     fn settle(&mut self, host: &str) {
         self.recent.remove(host);
@@ -459,26 +524,31 @@ impl Learning {
         self.upstream.retain(|pin| pin.host != host);
     }
 
-    /// Makes `host` a learned pin at `now`, as an alert or an upstream failure does.
-    fn learn_pin(&mut self, host: &str, now: u64) {
+    /// Makes `host` a learned pin at `now`, as an alert does, or an upstream failure
+    /// (`upstream`).
+    fn learn_pin(&mut self, host: &str, upstream: bool, now: u64) {
         self.settle(host);
-        self.entries.insert(host.to_string(), Entry::pin(now));
+        let pin = Entry {
+            upstream,
+            ..Entry::pin(now)
+        };
+        self.entries.insert(host.to_string(), pin);
     }
 
     /// Passes `host` through from `now` after its clients refused our certificate once
-    /// more: `steps` above the step it was at when its last passthrough ran out, if that is
-    /// remembered, and above none otherwise. Returns what it is now.
-    fn strike(&mut self, host: &str, steps: u8, strong: bool, now: u64) -> Entry {
+    /// more: as a learned pin when a passthrough of it that ran out is remembered, since
+    /// it was refused before and again as soon as it was filtered again, and at the step
+    /// `first` otherwise. Returns what it is now.
+    fn strike(&mut self, host: &str, first: u8, strong: bool, now: u64) -> Entry {
         let before = self.entries.get(host).copied();
         let before = before.filter(|entry| entry.remembered(now));
         let entry = Entry {
-            level: before
-                .map_or(0, |entry| entry.level)
-                .saturating_add(steps)
-                .min(PIN),
+            level: if before.is_some() { PIN } else { first },
             at: now,
             strong: strong || before.is_some_and(|entry| entry.strong),
             lapsed: false,
+            used: 0,
+            upstream: false,
         };
         // A single refusal passes the host through for a short time only, so what else
         // is pending for it (its refusals in other seconds, a first alert) still counts
@@ -664,6 +734,14 @@ struct PinsFile {
 struct PinEntry {
     host: String,
     learned_at: u64,
+    /// When the pin was last used, if that was noted (see [`PIN_RENEW_SECS`]). A build
+    /// from before pins were kept by use does not read it, and lets the pin run out
+    /// [`PIN_LIFETIME_SECS`] after it was learned.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    used_at: u64,
+    /// Whether it was learned from an upstream failure.
+    #[serde(default, skip_serializing_if = "is_false")]
+    upstream: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -675,6 +753,23 @@ struct RecordEntry {
     strong: bool,
     #[serde(default)]
     lapsed: bool,
+    /// As in [`PinEntry`].
+    #[serde(default, skip_serializing_if = "is_zero")]
+    used_at: u64,
+    /// As in [`PinEntry`].
+    #[serde(default, skip_serializing_if = "is_false")]
+    upstream: bool,
+}
+
+// The signatures serde asks of `skip_serializing_if`.
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn is_zero(n: &u64) -> bool {
+    *n == 0
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn is_false(flag: &bool) -> bool {
+    !*flag
 }
 
 /// Decides per host whether the proxy intercepts. `Send + Sync`; learning state sits behind
@@ -708,6 +803,19 @@ impl Policy {
     /// the host's clients (a learned pin, or a shorter passthrough on the way to one),
     /// intercept.
     pub fn classify(&self, host: &str, now: u64) -> Decision {
+        self.decide(host, |learning, key| learning.passed_through(key, now))
+    }
+
+    /// [`Policy::classify`] for a connection that a client is opening to `host` at `now`.
+    /// One that a learned pin passes through is a use of the pin, which keeps it (see
+    /// [`PIN_RENEW_SECS`]).
+    pub fn classify_connection(&self, host: &str, now: u64) -> Decision {
+        self.decide(host, |learning, key| learning.passes_through(key, now))
+    }
+
+    /// See [`Policy::classify`]. `learned` says whether what was learned passes the host
+    /// with this lookup key through.
+    fn decide(&self, host: &str, learned: impl FnOnce(&mut Learning, &str) -> bool) -> Decision {
         if !self.mitm_enabled {
             return Decision::Passthrough(PassthroughReason::MitmDisabled);
         }
@@ -718,7 +826,7 @@ impl Policy {
         if BUNDLED_SET.matches(&key) {
             return Decision::Passthrough(PassthroughReason::Bundled);
         }
-        if self.lock().passed_through(&key, now) {
+        if learned(&mut self.lock(), &key) {
             return Decision::Passthrough(PassthroughReason::LearnedPin);
         }
         Decision::Intercept
@@ -738,7 +846,7 @@ impl Policy {
         match learning.recent.get(&key) {
             Some(&previous) if within(previous, now, REJECTION_WINDOW_SECS) => {
                 log::info!("learned certificate pin for {key} after {kind:?}");
-                learning.learn_pin(&key, now);
+                learning.learn_pin(&key, false, now);
                 true
             }
             _ => {
@@ -761,7 +869,8 @@ impl Policy {
     /// or cipher suite with the proxy, or it requires a client certificate. Such a failure
     /// repeats on every connection, and the client, which can fetch intermediates, trusts
     /// the system roots and may hold the certificate, is the better judge once the
-    /// connection is passed through. The pin expires like any other.
+    /// connection is passed through. The pin runs out [`PIN_LIFETIME_SECS`] after it was
+    /// learned, whether the host is used or not (see [`PIN_RENEW_SECS`]).
     ///
     /// When the network rather than the server presents the certificate (a captive portal
     /// before login, a filter that intercepts HTTPS), every host fails. So the host that
@@ -814,7 +923,7 @@ impl Policy {
         }
         // The host is not passed through, so what it holds is remembered from before.
         let before = learning.entries.get(&key).copied();
-        learning.learn_pin(&key, now);
+        learning.learn_pin(&key, true, now);
         learning.upstream.push(UpstreamPin {
             host: key,
             at: now,
@@ -847,11 +956,17 @@ impl Policy {
     ///   how an app's own hosts look: the app is refused once, and its retry works.
     ///
     /// The single refusal is the weakest of these, so it passes the host through for
-    /// [`GRACE_SECS`] only; the others pass it through for [`SHORT_PIN_SECS`]. Each time a
-    /// host is refused again after its passthrough ran out (and within
-    /// [`REFUSAL_MEMORY_SECS`]), it moves up: a single refusal by one step, the others by
-    /// two, to [`PIN_LIFETIME_SECS`] at most. A client that completes a handshake for a
-    /// host whose passthrough ran out takes back what single refusals alone had taught.
+    /// [`GRACE_SECS`] only; the others pass it through for [`SHORT_PIN_SECS`]. A host
+    /// that is refused again in any of these ways after its passthrough ran out (and
+    /// within [`REFUSAL_MEMORY_SECS`]) is a learned pin, passed through for
+    /// [`PIN_LIFETIME_SECS`] and for as long as it is used (see [`PIN_RENEW_SECS`]): it
+    /// was refused, worked while it was passed through, and was refused as soon as it was
+    /// filtered again. There was a step more until 2026-12-03, a day for the second single
+    /// refusal and thirty for the third, and every step is a connection that fails in the
+    /// app: the device log of that day has the ChatGPT app failing on `chatgpt.com` at
+    /// 13:06 and again at 13:40, with another failure due the day after. A client that
+    /// completes a handshake for a host whose passthrough ran out takes back what single
+    /// refusals alone had taught.
     /// A single refusal leaves what is pending for the host as it is (its refusals in
     /// other seconds, this one's too, and a first alert), so those still add up once the
     /// minute is over.
@@ -880,7 +995,7 @@ impl Policy {
                 learning.log_held_back(&key, counts, trusted_at, now);
                 return false;
             }
-            let learned = learning.strike(&key, 2, true, now);
+            let learned = learning.strike(&key, SHORT_PIN, true, now);
             log::info!(
                 "learned certificate pin for {key} after a flood of {} silent refusals in {} \
                  different seconds within {SILENT_FLOOD_SECS} s ({} of them prompt, in {} \
@@ -916,7 +1031,7 @@ impl Policy {
             seconds.push(now);
         }
         if seconds.len() >= SILENT_REFUSALS {
-            let learned = learning.strike(&key, 2, true, now);
+            let learned = learning.strike(&key, SHORT_PIN, true, now);
             log::info!(
                 "learned certificate pin for {key} after {SILENT_REFUSALS} silent refusals: \
                  passing it through for {}",
@@ -931,7 +1046,7 @@ impl Policy {
             );
             return false;
         }
-        let learned = learning.strike(&key, 1, false, now);
+        let learned = learning.strike(&key, GRACE, false, now);
         if learned.level == GRACE {
             log::info!(
                 "{key} hung up on our certificate {age_ms} ms after connecting, and no client \
@@ -1054,12 +1169,12 @@ impl Policy {
         self.pins_where(|entry| entry.listed())
     }
 
-    /// [`Policy::learned_pins`] for a list shown to the owner at `now`: without the hosts
-    /// passed through for [`SHORT_PIN_SECS`] whose day is over. Learned pins are listed as
-    /// [`Policy::learned_pins`] lists them, since the app knows their lifetime and leaves
-    /// out the ones past it.
+    /// [`Policy::learned_pins`] for a list shown to the owner at `now`: the ones in force
+    /// then. The time of each is when it was learned, which says nothing about how long
+    /// it lasts, since a pin that is used is kept (see [`PIN_RENEW_SECS`]): what is listed
+    /// is what is passed through.
     pub fn learned_pins_at(&self, now: u64) -> Vec<(String, u64)> {
-        self.pins_where(|entry| entry.listed() && (entry.level == PIN || entry.live(now)))
+        self.pins_where(|entry| entry.listed() && entry.live(now))
     }
 
     fn pins_where(&self, wanted: impl Fn(&Entry) -> bool) -> Vec<(String, u64)> {
@@ -1076,7 +1191,9 @@ impl Policy {
 
     /// `{"version":1,"pins":[{"host":"...","learned_at":...}]}`, sorted by host, with the
     /// learned pins in force. The other hosts the policy holds follow under `"records"`
-    /// when there are any, each with its step, time and evidence.
+    /// when there are any, each with its step, time and evidence. Either kind also has
+    /// `"used_at"` once a use of it was noted, and `"upstream":true` when an upstream
+    /// failure taught it.
     pub fn learned_pins_json(&self) -> String {
         let learning = self.lock();
         let mut entries: Vec<(&String, &Entry)> = learning.entries.iter().collect();
@@ -1092,6 +1209,8 @@ impl Policy {
                 file.pins.push(PinEntry {
                     host,
                     learned_at: entry.at,
+                    used_at: entry.used,
+                    upstream: entry.upstream,
                 });
             } else {
                 file.records.push(RecordEntry {
@@ -1100,6 +1219,8 @@ impl Policy {
                     level: entry.level,
                     strong: entry.strong,
                     lapsed: entry.lapsed,
+                    used_at: entry.used,
+                    upstream: entry.upstream,
                 });
             }
         }
@@ -1123,18 +1244,29 @@ fn parse_pins(json: &str) -> HashMap<String, Entry> {
                 .into_iter()
                 .filter(|record| (GRACE..=PIN).contains(&record.level))
                 .map(|record| {
+                    // Until 2026-12-03 a second single refusal passed a host through for
+                    // a day, and nothing else left this step without strong evidence.
+                    // Now it makes a learned pin, and what a build from before saved is
+                    // read as one, so that the host does not fail once more for it.
+                    let early = record.level == SHORT_PIN && !record.strong;
                     let entry = Entry {
-                        level: record.level,
+                        level: if early { PIN } else { record.level },
                         at: record.at,
                         strong: record.strong,
-                        lapsed: record.lapsed,
+                        lapsed: record.lapsed && !early,
+                        used: record.used_at,
+                        upstream: record.upstream,
                     };
                     (lookup_key(&record.host), entry)
                 });
-            let pins = file
-                .pins
-                .into_iter()
-                .map(|pin| (lookup_key(&pin.host), Entry::pin(pin.learned_at)));
+            let pins = file.pins.into_iter().map(|pin| {
+                let entry = Entry {
+                    used: pin.used_at,
+                    upstream: pin.upstream,
+                    ..Entry::pin(pin.learned_at)
+                };
+                (lookup_key(&pin.host), entry)
+            });
             // A host in both lists is a learned pin.
             records
                 .chain(pins)

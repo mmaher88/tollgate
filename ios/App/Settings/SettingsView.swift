@@ -581,7 +581,7 @@ struct PinsView: View {
                     forget(offsets.map { pins[$0].host })
                 }
             } footer: {
-                Text("Apps that reject the Tollgate certificate are passed through automatically, for up to 30 days at a time. Forget a host to filter it again.")
+                Text("Apps that reject the Tollgate certificate are passed through automatically. A host stays here while it is in use, and for 30 days after. Forget a host to filter it again.")
             }
             if !pins.isEmpty {
                 Button(role: .destructive) {
@@ -601,21 +601,11 @@ struct PinsView: View {
         .refreshable { await reload() }
     }
 
-    /// The core keeps a learned pin for 30 days at most; older entries are still stored but no
-    /// longer applied, so they are not shown. A host passed through for a day only is left out
-    /// by the core itself once its day is over.
-    private static let pinLifetime: TimeInterval = 30 * 24 * 60 * 60
-    /// The core also ignores a pin learned more than an hour ahead of its clock (one learned
-    /// while the date was set forward), so it is not shown either. Matches
-    /// CLOCK_TOLERANCE_SECS in core/crates/policy/src/policy.rs.
-    private static let clockTolerance: TimeInterval = 60 * 60
-
+    /// The core lists the pins that are in force and no others. How long one lasts cannot be
+    /// told from the date it was learned: a pin that is used is kept (PIN_RENEW_SECS in
+    /// core/crates/policy/src/policy.rs), so one learned months ago may be in force.
     private func show(_ entries: [PinEntry]) {
-        let now = Date()
-        pins = entries.filter {
-            let age = now.timeIntervalSince($0.date)
-            return age >= -Self.clockTolerance && age < Self.pinLifetime
-        }
+        pins = entries
     }
 
     private func reload() async {

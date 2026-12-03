@@ -303,10 +303,18 @@ static SILENT_REFUSERS: &[&str] = &[
     // hosts are learned, but each only after it has failed once, and again each time what
     // was learned runs out. Only the hosts in the log: chatgpt.com, the site in a browser,
     // stays filtered.
+    // Two more of the ChatGPT app's hosts. Device log of 2026-12-03 (a problem report from
+    // build 83, "Learned pins not working again", iOS 27.2.1): "learned certificate pin for
+    // ws.chatgpt.com: it hung up on our certificate again, 9 ms after connecting", and two
+    // hours later the same for codex-cloud-backend.chatgpt.com, which was refused for the
+    // third time then. By their names the one carries a WebSocket and the other the calls
+    // of the app's coding agent; neither is the address of a page. chatgpt.com was refused
+    // twice in the same log and is still left to pin learning, which keeps a pin that is
+    // used since that day (see `PIN_RENEW_SECS`).
     "*.twimg.com", "*.twitter.com", "*.x.com", "ab.chatgpt.com", "auth.openai.com",
-    "gateway.instagram.com", "graph.instagram.com", "i-fallback.instagram.com",
-    "i.instagram.com", "ios.chat.openai.com", "persistent.oaistatic.com",
-    "test-gateway.instagram.com",
+    "codex-cloud-backend.chatgpt.com", "gateway.instagram.com", "graph.instagram.com",
+    "i-fallback.instagram.com", "i.instagram.com", "ios.chat.openai.com",
+    "persistent.oaistatic.com", "test-gateway.instagram.com", "ws.chatgpt.com",
 ];
 
 #[rustfmt::skip]
