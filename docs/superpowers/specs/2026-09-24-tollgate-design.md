@@ -1901,3 +1901,78 @@ refusals, and a pin that is used no longer runs out.
   (or until the tunnel restarts) only dense refusals count. Once it is a pin, use keeps
   it. Each new host still fails twice. Nothing was measured on the phone: the rules are
   checked by tests only.
+
+## An app that fails and leaves no line (2026-12-04)
+
+The owner reported "Instapay not working" from build 84: Egypt's instant payment app,
+which has worked with no build so far.
+
+- **What the log shows.** Nothing about the app. In the two hours of that tunnel the
+  policy wrote no line, and the only upstream failure is a keyboard's. The counters say
+  more than the log: 1 silent refusal, 6 connections closed after the handshake without a
+  request, no alert, no failed DNS query. The names blocked in the two minutes before the
+  report are Google's app measurement hosts, which apps do without.
+- **What that leaves open.** Which hosts the app talks to, whether its connections reach
+  the proxy at all, and how it fails. Every way of failing that the log could not show
+  fits:
+  - a certificate check that hangs up later than 300 ms after connecting, once each time
+    the app is opened: never three different seconds in ten minutes, so never learned,
+    and logged at debug level only;
+  - a connection closed right after the handshake, which counts as trust;
+  - a server that drops the proxy's request or answers it differently from the app's own
+    (the one silent failure upstream: a closed connection was logged at debug level, a
+    `403` is a response like any other);
+  - an app that will not run while a VPN or a proxy is configured, or that does not use
+    the proxy and fails on something else.
+- **What can be found out from outside.** The app (`com.egyptianbanks.instapay`) is the
+  Egyptian Banks Company's, which runs the network for the banks. The public certificate
+  logs hold three domains of its: `ipn.eg` (the payment links, with a certificate for
+  every name under it, issued to the company), `instapay.eg` (the site the App Store
+  names) and `egyptianbanks.com` (payment gateways, a 3-D Secure server and the like).
+  `ipn.eg` speaks TLS 1.2 and HTTP/1.1 only and sits behind a web application firewall,
+  which answered a plain request with "Request Rejected". No public source names the host
+  the app calls, and AdGuard's lists have none of the three.
+- **Never filtered.** The three domains, with every name under them, join Banks. A
+  payment network's own hosts belong there whichever of them the app uses: nothing on
+  them is worth filtering, and being in Banks also keeps the DNS lists from blocking
+  them. If the app fails because its connections are intercepted (a check that was never
+  learned, a firewall that tells the proxy from the app), this is the fix, provided its
+  host is under one of the three.
+- **The log names the host.** What ends a connection in a way its app notices now has a
+  line at info level with the host, also when nothing is learned from it:
+  - `<host> hung up on our certificate <n> ms after connecting; not passed through for
+    that alone, since ...` with the reason (not prompt, or a client has trusted us for it
+    before) and how many of the three different seconds there are; and `... not learned
+    from, since a client completed a handshake ... <n> s ago`. From the policy, at most
+    once in ten minutes for each host (`SILENT_NOT_LEARNED_LOG_SECS`).
+  - `<host> completed the handshake with our certificate and closed <n> ms later without
+    a request`.
+  - `<host> rejected our certificate with an alert (...), which alone does not pass it
+    through`, `TLS handshake for <host> failed: ...`, `... timed out after ...`, and
+    `<host> hung up during the handshake before our certificate reached it`.
+  - `upstream <host>: closed without a response (...)`, `not sent (...)` and `failed
+    (...)`, next to `unreachable` and `certificate rejected`, which were there.
+  - `passthrough <host>: unreachable (...)`, for a host that is never filtered and could
+    not be dialed.
+  The proxy's lines are limited to one in ten minutes for each host and kind where a
+  client did it, and one a minute where the upstream did. A browser that trusts us does
+  some of these now and then (a connection opened ahead and not used, a race lost), so
+  such a line alone does not say an app failed; it says where to look.
+- **More sites in the log.** A site whose connection a browser opened ahead and dropped
+  now has a line, where the log named only hosts that failed upstream, were learned or
+  were held back. The log stays on the phone until a report is sent with "Logs of the app
+  and the tunnel" on, and the report screen says that the logs name sites the device
+  contacted. Hosts that are never filtered still have no line unless they cannot be
+  reached.
+- **No rule changed.** A late hang-up still needs three different seconds, and a
+  connection closed after the handshake still counts as trust. The first is what keeps a
+  race lost to cellular from passing a site through, and nothing in a device log yet
+  says that either is what fails this app. The lines are there to say so.
+- **Limits.** Whether the app works with this build is not known: its host may be under
+  none of the three domains, and it may not be the interception that stops it. If the app
+  refuses to run while a VPN or a proxy is configured, Tollgate cannot hide either: the
+  proxy is in the system's proxy settings and the tunnel is a network interface, both of
+  which an app may read. Two checks on the phone tell: with HTTPS filtering off the proxy
+  is gone and DNS filtering stays; with protection off everything is. A host that is
+  never filtered leaves no line unless it cannot be reached, so the next report says
+  nothing about the three domains.

@@ -156,6 +156,13 @@ pub const SILENT_FLOOD_RATIO: u32 = 5;
 /// the counts, so that the owner can find which host an app pins; at most once per host in
 /// this interval.
 pub const SILENT_HELD_BACK_LOG_SECS: u64 = 5 * 60;
+/// A silent refusal that teaches nothing is logged at info level, which the tunnel's log
+/// shows, with the host, how long after connecting it came and why it was not learned
+/// from; at most once per host in this interval. Without the line nothing says which host
+/// an app keeps failing on while its refusals are too slow or too few to learn from: the
+/// problem report of 2026-12-04, "Instapay not working", counts one silent refusal in two
+/// hours and has no line that names its host.
+pub const SILENT_NOT_LEARNED_LOG_SECS: u64 = 10 * 60;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Decision {
@@ -439,6 +446,22 @@ impl FloodCounts {
     }
 }
 
+/// Why a silent refusal taught nothing (see [`SILENT_NOT_LEARNED_LOG_SECS`]).
+#[derive(Clone, Copy)]
+enum NotLearned {
+    /// A client completed a handshake with our certificate for the host this many seconds
+    /// ago, within [`REJECTION_WINDOW_SECS`]: only a flood of refusals overrides that.
+    Trusted(u64),
+    /// It counts only with others, towards [`SILENT_REFUSALS`] different seconds, of which
+    /// there are `seconds` now: it was not `prompt`, or a client has `trusted` us for the
+    /// host within [`TRUST_MEMORY_SECS`], or both.
+    Counted {
+        prompt: bool,
+        trusted: bool,
+        seconds: usize,
+    },
+}
+
 /// A pin learned from an upstream failure.
 #[derive(Clone)]
 struct UpstreamPin {
@@ -478,6 +501,9 @@ struct Learning {
     /// Host to the time its held-back silent refusals were last logged, kept for
     /// [`SILENT_HELD_BACK_LOG_SECS`].
     held_back_logged: HashMap<String, u64>,
+    /// Host to the time a silent refusal of it that taught nothing was last logged, kept
+    /// for [`SILENT_NOT_LEARNED_LOG_SECS`].
+    not_learned_logged: HashMap<String, u64>,
 }
 
 impl Learning {
@@ -689,6 +715,53 @@ impl Learning {
             now.saturating_sub(trusted_at),
             counts.handshakes
         );
+    }
+
+    /// Says that a silent refusal of `host`, `age_ms` after its `CONNECT`, taught nothing,
+    /// and `why`: at info level at most once per host in [`SILENT_NOT_LEARNED_LOG_SECS`],
+    /// at debug level otherwise.
+    fn log_not_learned(&mut self, host: &str, age_ms: u64, why: NotLearned, now: u64) {
+        let line = match why {
+            NotLearned::Trusted(ago) => format!(
+                "{host} hung up on our certificate {age_ms} ms after connecting; not learned \
+                 from, since a client completed a handshake with our certificate for it \
+                 {ago} s ago (only a flood of hang-ups passes it through then)"
+            ),
+            NotLearned::Counted {
+                prompt,
+                trusted,
+                seconds,
+            } => {
+                let slow = format!("that is not prompt (under {SILENT_PROMPT_MS} ms)");
+                let known = "a client has trusted our certificate for it before";
+                let reason = match (prompt, trusted) {
+                    (false, true) => format!("{slow}, and {known}"),
+                    (false, false) => slow,
+                    (true, _) => known.to_string(),
+                };
+                format!(
+                    "{host} hung up on our certificate {age_ms} ms after connecting; not \
+                     passed through for that alone, since {reason} (hang-ups in \
+                     {SILENT_REFUSALS} different seconds within {REJECTION_WINDOW_SECS} s \
+                     pass it through: {seconds} so far)"
+                )
+            }
+        };
+        let fresh = |at: &u64| within(*at, now, SILENT_NOT_LEARNED_LOG_SECS - 1);
+        let logged = self.not_learned_logged.get(host);
+        if logged.is_some_and(fresh) {
+            return log::debug!("{line}");
+        }
+        if logged.is_none() {
+            make_room(
+                &mut self.not_learned_logged,
+                MAX_RECENT_REJECTIONS,
+                fresh,
+                |at| *at,
+            );
+        }
+        self.not_learned_logged.insert(host.to_string(), now);
+        log::info!("{line}");
     }
 }
 
@@ -991,7 +1064,8 @@ impl Policy {
             learning.silent_pending.remove(&key);
             counts.handshakes = learning.recent_handshakes(&key, now);
             if !counts.is_flood() {
-                log::debug!("{key} hung up during the handshake, but a client trusted us for it");
+                let ago = now.saturating_sub(trusted_at);
+                learning.log_not_learned(&key, age_ms, NotLearned::Trusted(ago), now);
                 learning.log_held_back(&key, counts, trusted_at, now);
                 return false;
             }
@@ -1039,11 +1113,15 @@ impl Policy {
             );
             return true;
         }
-        if !prompt || learning.ever_trusted(&key, now) {
-            log::debug!(
-                "{key} hung up during the handshake after our certificate, {age_ms} ms after \
-                 connecting"
-            );
+        let trusted = learning.ever_trusted(&key, now);
+        if !prompt || trusted {
+            let seconds = learning.silent_pending.get(&key).map_or(0, Vec::len);
+            let why = NotLearned::Counted {
+                prompt,
+                trusted,
+                seconds,
+            };
+            learning.log_not_learned(&key, age_ms, why, now);
             return false;
         }
         let learned = learning.strike(&key, GRACE, false, now);

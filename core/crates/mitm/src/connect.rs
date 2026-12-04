@@ -46,7 +46,7 @@ use crate::body::{Body, blocked, status};
 use crate::count::Counted;
 use crate::filtering::{BlockedBy, domain_blocked_by};
 use crate::hello::{self, ClientHelloInfo, HelloError};
-use crate::http::bare_host;
+use crate::http::{authority, bare_host};
 use crate::idle::Activity;
 use crate::intercept::{self, Origin};
 use crate::limits::LOW_MEMORY_BYTES;
@@ -396,7 +396,7 @@ async fn passthrough_at_once(
             log::debug!("passthrough {host}:{port} ({why})");
             tunnel(state, TokioIo::new(client), upstream, host, port).await;
         }
-        Err(Failed::Dial(e)) => log::debug!("passthrough {host}:{port} ({why}): {e}, closing"),
+        Err(Failed::Dial(e)) => state.log_passthrough_failure(&authority(host, port, 443), &e),
         Err(Failed::Upgrade(e)) => log::debug!("CONNECT upgrade: {e}"),
     }
 }
@@ -417,7 +417,7 @@ where
             log::debug!("passthrough {host}:{port} ({why})");
             tunnel(state, client, upstream, host, port).await;
         }
-        Err(e) => log::debug!("passthrough {host}:{port} ({why}): {e}"),
+        Err(e) => state.log_passthrough_failure(&authority(host, port, 443), &e),
     }
 }
 

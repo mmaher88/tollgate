@@ -106,14 +106,20 @@ pub(crate) async fn intercept<C>(
     let stats = state.ctx.stats.clone();
     let client = Counted::new(client, stats, |stats| &stats.bytes_intercepted);
     let accept = acceptor.accept(FlightWatch::new(client)).into_fallible();
-    let handshake = tokio::time::timeout(state.options.handshake_timeout, accept).await;
+    let timeout = state.options.handshake_timeout;
+    let handshake = tokio::time::timeout(timeout, accept).await;
     let tls = match handshake {
-        Err(_) => return log::debug!("TLS handshake for {} timed out", origin.name),
+        Err(_) => {
+            let name = &origin.name;
+            let message = format!("TLS handshake for {name} timed out after {timeout:?}");
+            return state.log_client("timeout", name, &message);
+        }
         Ok(Err((e, client))) => {
             return report_handshake_failure(&state, &origin.name, &e, &client, received);
         }
         Ok(Ok(tls)) => tls,
     };
+    let trusted = Reading::now();
     state
         .ctx
         .policy
@@ -141,13 +147,17 @@ pub(crate) async fn intercept<C>(
     })
     .await;
     if requests.load(Ordering::Relaxed) == 0 && !closed_idle {
-        // A statistic only, until E4 shows how iOS clients fail: trusted clients that
-        // preconnect and never use the connection look the same.
+        // A statistic and a line in the log only, until a device log shows an app failing
+        // this way: a client that trusts us, opens a connection ahead and never uses it
+        // looks the same, and so the handshake counted as trust above.
         Stats::inc(&state.ctx.stats.tls_abandoned_after_handshake);
-        log::debug!(
-            "{} closed after the handshake without a request",
-            origin.name
+        let name = &origin.name;
+        let after_ms = Reading::now().total_ms.saturating_sub(trusted.total_ms);
+        let message = format!(
+            "{name} completed the handshake with our certificate and closed {after_ms} ms \
+             later without a request"
         );
+        state.log_client("no request", name, &message);
     }
     match result {
         Some(Err(e)) => log::debug!("intercepted connection to {}: {e}", origin.name),
@@ -164,7 +174,9 @@ pub(crate) async fn intercept<C>(
 /// refusal, see `crate::flight`), which the policy learns from under its own rules, by how
 /// long after `received` (the client's `CONNECT`) it came. Anything else (no shared cipher
 /// suite, a client that hangs up before our certificate reached it, garbage) is our
-/// problem or noise, and is only logged.
+/// problem or noise, and is only logged: with the host, since a client that cannot
+/// complete a handshake with the proxy at all fails on that host every time and teaches
+/// nothing (see [`State::log_client`]).
 fn report_handshake_failure<C>(
     state: &State,
     name: &str,
@@ -173,10 +185,19 @@ fn report_handshake_failure<C>(
     received: Reading,
 ) {
     let Some(kind) = rejection_kind(error) else {
-        if hung_up(error) && client.certificate_delivered() {
+        if !hung_up(error) {
+            let message = format!("TLS handshake for {name} failed: {error}");
+            return state.log_client("handshake", name, &message);
+        }
+        if client.certificate_delivered() {
             return report_silent_refusal(state, name, error, received);
         }
-        return log::debug!("TLS handshake for {name} failed: {error}");
+        let age_ms = Reading::now().total_ms.saturating_sub(received.total_ms);
+        let message = format!(
+            "{name} hung up during the handshake before our certificate reached it, {age_ms} \
+             ms after connecting: {error}"
+        );
+        return state.log_client("early", name, &message);
     };
     Stats::inc(&state.ctx.stats.tls_client_rejections);
     if state
@@ -186,7 +207,11 @@ fn report_handshake_failure<C>(
     {
         log::info!("{name} rejects our certificate; passing it through from now on");
     } else {
-        log::debug!("client rejected our certificate for {name}: {kind:?}");
+        let message = format!(
+            "{name} rejected our certificate with an alert ({kind:?}), which alone does not \
+             pass it through"
+        );
+        state.log_client("alert", name, &message);
     }
 }
 

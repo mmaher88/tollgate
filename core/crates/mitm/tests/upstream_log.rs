@@ -1,7 +1,7 @@
-//! The info lines, which the tunnel's log shows, for failed upstream requests: a server
-//! whose certificate the client would reject too, and an unreachable host, are named at
-//! most once a minute each. One test function: the logger is process-wide, so the steps
-//! must not run in parallel.
+//! The info lines, which the tunnel's log shows, for failed upstream requests and for
+//! passthrough hosts that cannot be dialed: the host is named with the kind of failure, at
+//! most once a minute for each. One test function: the logger is process-wide, so the
+//! steps must not run in parallel.
 
 mod support;
 
@@ -14,7 +14,9 @@ use tollgate_mitm::CertAuthority;
 use tollgate_policy::Config;
 
 use support::client::{get, proxy_try_get};
-use support::tunnel::{connect, http2, send2, tls, tls_config};
+use support::origin::closed_port;
+use support::tls_origin::{ClientAuth, HangUp};
+use support::tunnel::{connect, connect_status, http2, send2, tls, tls_config};
 use support::{proxy, tls_origin};
 
 /// Keeps the messages this crate logs at info level or above.
@@ -36,12 +38,12 @@ impl Log for Capture {
 
 static CAPTURE: Capture = Capture(Mutex::new(Vec::new()));
 
-/// The lines logged since the last call that start with `upstream `.
+/// The lines logged since the last call that start with `upstream ` or `passthrough `.
 fn upstream_lines() -> Vec<String> {
     let lines = std::mem::take(&mut *CAPTURE.0.lock().unwrap());
     lines
         .into_iter()
-        .filter(|line| line.starts_with("upstream "))
+        .filter(|line| line.starts_with("upstream ") || line.starts_with("passthrough "))
         .collect()
 }
 
@@ -50,7 +52,7 @@ fn ca(name: &str) -> Arc<CertAuthority> {
 }
 
 #[tokio::test]
-async fn upstream_failures_that_name_a_host_are_logged_at_info() {
+async fn failed_upstream_requests_are_logged_at_info_with_their_host() {
     log::set_logger(&CAPTURE).unwrap();
     log::set_max_level(LevelFilter::Debug);
     let origin_ca = ca("Origin CA");
@@ -96,16 +98,68 @@ async fn upstream_failures_that_name_a_host_are_logged_at_info() {
     let expected = format!("upstream 127.0.0.1:{port}: unreachable (");
     assert!(lines[0].starts_with(&expected), "{lines:?}");
 
-    // A certificate the proxy cannot verify is learned as a pin, which is logged on its own
-    // line, not as an upstream failure.
+    // A server that takes the request and hangs up without answering, as one does that
+    // expects of its client something the proxy does not send: the client's request fails
+    // the same way, and the host is named once.
+    let dropping = tls_origin::hang_up(
+        origin_ca.clone(),
+        &[b"http/1.1"],
+        rustls::DEFAULT_VERSIONS,
+        ClientAuth::None,
+        HangUp::Reset,
+    )
+    .await;
+    let authority = format!("localhost:{}", dropping.port());
+    let url = format!("https://{authority}/");
+    for _ in 0..2 {
+        let tcp = connect(proxy.addr, &authority).await;
+        let client = tls(tcp, tls_config(&[&tollgate_ca], &[b"h2"]), "localhost")
+            .await
+            .unwrap();
+        let mut h2 = http2(client).await;
+        assert!(h2.send_request(get(&url, &[])).await.is_err());
+    }
+    assert_eq!(dropping.requests(), 2);
+    let lines = upstream_lines();
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    let expected = format!("upstream {authority}: closed without a response (");
+    assert!(lines[0].starts_with(&expected), "{lines:?}");
+    assert!(proxy.ctx.policy.learned_pins().is_empty());
+
+    // A certificate the proxy cannot verify is learned as a pin, which has a line of its
+    // own; the failed request is named as well.
     let other = tls_origin::for_name(ca("Other CA"), "localhost").await;
-    let url = format!("https://localhost:{}/", other.port());
-    let tcp = connect(proxy.addr, &format!("localhost:{}", other.port())).await;
+    let authority = format!("localhost:{}", other.port());
+    let url = format!("https://{authority}/");
+    let tcp = connect(proxy.addr, &authority).await;
     let client = tls(tcp, tls_config(&[&tollgate_ca], &[b"h2"]), "localhost")
         .await
         .unwrap();
     let mut h2 = http2(client).await;
     assert!(h2.send_request(get(&url, &[])).await.is_err());
-    assert!(upstream_lines().is_empty());
+    let lines = upstream_lines();
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    let expected = format!("upstream {authority}: failed (connecting: ");
+    assert!(lines[0].starts_with(&expected), "{lines:?}");
     assert_eq!(proxy.ctx.policy.learned_pins().len(), 1);
+
+    // A host that is never filtered and cannot be reached: its client sees the connection
+    // close, and nothing else would say which host that was.
+    let config = Config {
+        passthrough: vec!["127.0.0.1".to_string()],
+        ..Config::default()
+    };
+    let ctx = proxy::context(tollgate_ca.clone(), &config, None);
+    let direct = proxy::start(ctx, tls_origin::trusting(&origin_ca)).await;
+    let port = closed_port().await;
+    for _ in 0..2 {
+        let (status, tcp) = connect_status(direct.addr, &format!("127.0.0.1:{port}")).await;
+        assert_eq!(status, 200);
+        let config = tls_config(&[&tollgate_ca, &origin_ca], &[b"h2"]);
+        assert!(tls(tcp, config, "www.tollgate.test").await.is_err());
+    }
+    let lines = upstream_lines();
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    let expected = format!("passthrough 127.0.0.1:{port}: unreachable (");
+    assert!(lines[0].starts_with(&expected), "{lines:?}");
 }

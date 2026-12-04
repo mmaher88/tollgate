@@ -1,12 +1,15 @@
 //! The info lines, which the tunnel's log shows, that name a host whose silent refusals
-//! the success guard holds back, and a host passed through for what its clients did, with
-//! the evidence and for how long. One test function: the logger is process-wide, so the
-//! steps must not run in parallel.
+//! the success guard holds back, a host whose silent refusal taught nothing, and a host
+//! passed through for what its clients did, with the evidence and for how long. One test
+//! function: the logger is process-wide, so the steps must not run in parallel.
 
 use std::sync::Mutex;
 
 use log::{Level, LevelFilter, Log, Metadata, Record};
-use tollgate_policy::{Config, GRACE_SECS, PIN_RENEW_SECS, Policy, SILENT_HELD_BACK_LOG_SECS};
+use tollgate_policy::{
+    Config, GRACE_SECS, PIN_RENEW_SECS, Policy, REJECTION_WINDOW_SECS, SILENT_HELD_BACK_LOG_SECS,
+    SILENT_NOT_LEARNED_LOG_SECS,
+};
 
 const T0: u64 = 1_790_000_000;
 
@@ -56,13 +59,37 @@ fn held_back(
     )
 }
 
+/// The line for a silent refusal of `host`, `age_ms` after connecting, that taught nothing
+/// since a client completed a handshake for the host `ago` seconds before.
+fn trusted(host: &str, age_ms: u64, ago: u64) -> String {
+    format!(
+        "{host} hung up on our certificate {age_ms} ms after connecting; not learned from, \
+         since a client completed a handshake with our certificate for it {ago} s ago (only a \
+         flood of hang-ups passes it through then)"
+    )
+}
+
+/// The line for a silent refusal of `host`, `age_ms` after connecting, that only counts
+/// with others for `reason`, the `seconds`th different second of them.
+fn counted(host: &str, age_ms: u64, reason: &str, seconds: usize) -> String {
+    format!(
+        "{host} hung up on our certificate {age_ms} ms after connecting; not passed through \
+         for that alone, since {reason} (hang-ups in 3 different seconds within 600 s pass it \
+         through: {seconds} so far)"
+    )
+}
+
+const NOT_PROMPT: &str = "that is not prompt (under 300 ms)";
+const TRUSTED_BEFORE: &str = "a client has trusted our certificate for it before";
+
 #[test]
 fn what_is_learned_and_what_is_held_back_is_logged() {
     log::set_logger(&CAPTURE).unwrap();
     log::set_max_level(LevelFilter::Debug);
     let p = Policy::new(&Config::default(), None).unwrap();
 
-    // A browser's hang-ups of a moment on a host it trusts us for: nothing at info level.
+    // A browser's hang-ups of a moment on a host it trusts us for: the first is named,
+    // with why it teaches nothing, and the rest are not.
     let browser = "www.news.example";
     for _ in 0..18 {
         p.record_intercepted_handshake(browser, T0);
@@ -73,17 +100,18 @@ fn what_is_learned_and_what_is_held_back_is_logged() {
     for _ in 0..3 {
         assert!(!p.record_silent_refusal(browser, LATE, T0 + 1));
     }
-    assert!(take().is_empty());
+    assert_eq!(take(), [trusted(browser, PROMPT, 0)]);
 
-    // An app that pins a host another client trusts us for: named once its refusals fall
-    // in three different seconds within a minute, with the counts.
+    // An app that pins a host another client trusts us for: named at its first refusal,
+    // and once more with the counts when its refusals fall in three different seconds
+    // within a minute.
     let app = "upload.messenger.example";
     p.record_intercepted_handshake(app, T0);
     for _ in 0..5 {
         assert!(!p.record_silent_refusal(app, LATE, T0 + 10));
     }
     assert!(!p.record_silent_refusal(app, PROMPT, T0 + 11));
-    assert!(take().is_empty());
+    assert_eq!(take(), [trusted(app, LATE, 10)]);
     assert!(!p.record_silent_refusal(app, LATE, T0 + 12));
     assert_eq!(take(), [held_back(app, [7, 3], [1, 1], 12, 1)]);
     // Not again while it goes on, short of a flood.
@@ -97,7 +125,13 @@ fn what_is_learned_and_what_is_held_back_is_logged() {
     for now in T0 + 20..T0 + 23 {
         assert!(!p.record_silent_refusal(other, PROMPT, now));
     }
-    assert_eq!(take(), [held_back(other, [3, 3], [3, 3], 2, 1)]);
+    assert_eq!(
+        take(),
+        [
+            trusted(other, PROMPT, 0),
+            held_back(other, [3, 3], [3, 3], 2, 1)
+        ]
+    );
 
     // The app again SILENT_HELD_BACK_LOG_SECS after its line, not a second sooner.
     let again = T0 + 12 + SILENT_HELD_BACK_LOG_SECS;
@@ -159,12 +193,13 @@ fn what_is_learned_and_what_is_held_back_is_logged() {
         )]
     );
 
-    // Late refusals in three different seconds.
+    // Late refusals in three different seconds: the first is named with why it does not
+    // pass the host through by itself, the third passes it through.
     let slow = "slow.pinned.example";
     for now in T0..T0 + 2 {
         assert!(!p.record_silent_refusal(slow, LATE, now));
     }
-    assert!(take().is_empty());
+    assert_eq!(take(), [counted(slow, LATE, NOT_PROMPT, 1)]);
     assert!(p.record_silent_refusal(slow, LATE, T0 + 2));
     assert_eq!(
         take(),
@@ -173,4 +208,35 @@ fn what_is_learned_and_what_is_held_back_is_logged() {
              for 24 hours"
         )]
     );
+
+    // An app whose certificate check is slow, opened now and then: each refusal is too
+    // late to pass its host through and they never fall in three seconds of ten minutes,
+    // so nothing is learned. The log names the host, at most once in
+    // SILENT_NOT_LEARNED_LOG_SECS.
+    let bank = "api.bank.example";
+    assert!(!p.record_silent_refusal(bank, 800, T0));
+    assert_eq!(take(), [counted(bank, 800, NOT_PROMPT, 1)]);
+    assert!(!p.record_silent_refusal(bank, 650, T0 + 30));
+    assert!(take().is_empty());
+    // The next time the app is opened, both are older than the window.
+    let later = T0 + REJECTION_WINDOW_SECS + 31;
+    assert!(later >= T0 + SILENT_NOT_LEARNED_LOG_SECS);
+    assert!(!p.record_silent_refusal(bank, 900, later));
+    assert_eq!(take(), [counted(bank, 900, NOT_PROMPT, 1)]);
+    // Not again within the interval, which is counted from the last line.
+    assert!(!p.record_silent_refusal(bank, 700, later + SILENT_NOT_LEARNED_LOG_SECS - 1));
+    assert!(take().is_empty());
+
+    // A prompt refusal of a host a client trusted us for longer ago than the guard's ten
+    // minutes: it counts with others only, and the line says why.
+    let shared = "cdn.shared.example";
+    p.record_intercepted_handshake(shared, T0);
+    let after = T0 + REJECTION_WINDOW_SECS + 1;
+    assert!(!p.record_silent_refusal(shared, PROMPT, after));
+    assert_eq!(take(), [counted(shared, PROMPT, TRUSTED_BEFORE, 1)]);
+    // Late as well, ten minutes on.
+    let last = after + SILENT_NOT_LEARNED_LOG_SECS;
+    assert!(!p.record_silent_refusal(shared, LATE, last));
+    let both = format!("{NOT_PROMPT}, and {TRUSTED_BEFORE}");
+    assert_eq!(take(), [counted(shared, LATE, &both, 2)]);
 }

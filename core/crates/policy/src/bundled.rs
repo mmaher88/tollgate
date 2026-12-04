@@ -27,6 +27,8 @@
 //!   certificate only optionally lets the handshake complete and fails the request later, as
 //!   Intune's check-ins were observed to do through the proxy, so pin learning never learns
 //!   it.
+//! - The domains of a payment network an owner's report names (Egypt's InstaPay), with
+//!   Banks: see the comment there.
 //! - Hosts that apps pin in their Info.plist: they fail every time they are intercepted.
 //! - Apps that vendors of proxies and security products list as pinning, narrowed to their
 //!   API or tenant domains.
@@ -52,7 +54,8 @@ pub enum BundledGroup {
     Sensitive,
     /// AdGuard's `banks.txt`, its second-level `.com`, `.org` and `.net` domains: banks,
     /// card issuers, payment processors, brokers and exchanges; and its entries for Google
-    /// Pay and Braintree, with Braintree's client API host.
+    /// Pay and Braintree, with Braintree's client API host. And the domains of Egypt's
+    /// instant payment network (InstaPay), from a problem report.
     Banks,
     /// Apps that refuse Tollgate's certificate without a TLS alert.
     SilentRefusers,
@@ -181,6 +184,17 @@ static BANKS: &[&str] = &[
     // It is one host, since client-analytics.braintreegateway.com is a tracker. Checked on
     // 2026-09-30: with these entries the exempting DNS lists leave out the same 137 blocks
     // as before.
+    // The domains of Egypt's instant payment network, InstaPay, which the Egyptian Banks
+    // Company runs for the banks: ipn.eg (its payment links, and a certificate for every
+    // name under it), instapay.eg (the site the App Store names for the app
+    // com.egyptianbanks.instapay) and egyptianbanks.com (the company's payment hosts:
+    // digitalpaymentgw., acs. and others in the certificate logs). From a problem report
+    // of 2026-12-04, build 84, "Instapay not working": the app works with no build so far,
+    // and no line of the tunnel's log names a host of its, so nothing was learned and
+    // nothing could be. The names are from the certificates in the public certificate logs
+    // (crt.sh, 2026-12-04): the one for ipn.eg is issued to the company. AdGuard lists none
+    // of them. Which hosts the app talks to is not known; a payment network's own domains
+    // belong here whichever they are.
     "*.1stnorcalcu.org", "*.2checkout.com", "*.53.com", "*.abanca.com", "*.abchina.com",
     "*.accessbankplc.com", "*.acledabank-internetbanking.com", "*.acorns.com",
     "*.acs-education.com", "*.adelfibanking.com", "*.adyen.com", "*.agranisme.org", "*.akbank.com",
@@ -212,6 +226,7 @@ static BANKS: &[&str] = &[
     "*.dcu-online.org", "*.dcu.org", "*.desjardins.com", "*.devbnkphl.com", "*.dhakabankltd.com",
     "*.dhbbank.com", "*.directnet.com", "*.discover.com", "*.docfcu.org", "*.dutchbanglabank.com",
     "*.dvbbank.com", "*.e-bankofbaku.com", "*.eastwestbanker.com", "*.ebase.com", "*.ecommpay.com",
+    "*.egyptianbanks.com",
     "*.elevationsbanking.com", "*.elevationscu.com", "*.ellisbank.com", "*.emiratesnbd.com",
     "*.enpara.com", "*.etrade.com", "*.eurobank-ua.com", "*.evobanco.com", "*.fairfx.com",
     "*.farmersebank.com", "*.fastbill.com", "*.fbtonline.com", "*.fbtonline.net", "*.fbwebpos.com",
@@ -225,8 +240,9 @@ static BANKS: &[&str] = &[
     "*.holvi.com", "*.hsbc.com", "*.hsbcnet.com", "*.hsbcprivatebank.com", "*.hubank.com",
     "*.huntington.com", "*.ibanking-services.com", "*.icicibank.com", "*.icon25-bank.com",
     "*.idbi.com", "*.idbibank.com", "*.independentreserve.com", "*.inetpayonline.com",
-    "*.ingonline.com", "*.ingwb.com", "*.inicis.com", "*.instamojo.com",
-    "*.interactivebrokers.com", "*.internetpanin.com", "*.intesasanpaolo.com", "*.jago.com",
+    "*.ingonline.com", "*.ingwb.com", "*.inicis.com", "*.instamojo.com", "*.instapay.eg",
+    "*.interactivebrokers.com", "*.internetpanin.com", "*.intesasanpaolo.com", "*.ipn.eg",
+    "*.jago.com",
     "*.jenius.com", "*.jkopay.com", "*.juliusbaer.com", "*.kbstar.com", "*.kebhana.com",
     "*.key.com", "*.kgibank.com", "*.klarna.com", "*.klikbca.com", "*.kokobank.com",
     "*.kontist.com", "*.kraken.com", "*.kreditprombank.com", "*.krungsri.com",

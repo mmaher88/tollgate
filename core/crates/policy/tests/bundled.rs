@@ -23,7 +23,7 @@ fn the_groups_make_up_the_bundled_list_in_order() {
         .collect();
     assert_eq!(joined, bundled_passthrough());
     let sizes = BundledGroup::ALL.map(|group| group.patterns().len());
-    assert_eq!(sizes, [24, 183, 423, 14, 6, 6, 3, 4]);
+    assert_eq!(sizes, [24, 183, 426, 14, 6, 6, 3, 4]);
 }
 
 #[test]
@@ -45,6 +45,9 @@ fn each_host_falls_in_the_group_of_its_source() {
         (BundledGroup::Banks, "api.stripe.com"),
         (BundledGroup::Banks, "pay.google.com"),
         (BundledGroup::Banks, "api.braintreegateway.com"),
+        (BundledGroup::Banks, "ipn.eg"),
+        (BundledGroup::Banks, "www.instapay.eg"),
+        (BundledGroup::Banks, "upg.egyptianbanks.com"),
         (BundledGroup::SilentRefusers, "api.x.com"),
         (BundledGroup::SilentRefusers, "i.instagram.com"),
         (BundledGroup::SilentRefusers, "test-gateway.instagram.com"),
@@ -84,7 +87,7 @@ fn every_entry_is_a_canonical_pattern() {
 fn entries_are_unique_and_the_snapshot_is_complete() {
     let unique: HashSet<&str> = bundled_passthrough().iter().copied().collect();
     assert_eq!(unique.len(), bundled_passthrough().len());
-    assert_eq!(bundled_passthrough().len(), 663);
+    assert_eq!(bundled_passthrough().len(), 666);
 }
 
 #[test]
@@ -120,6 +123,14 @@ fn covers_banking_and_sensitive_services() {
         "pay.google.com",
         "payments.braintree-api.com",
         "api.braintreegateway.com",
+        // Egypt's instant payment network, from the problem report of 2026-12-04: the
+        // domains themselves and any name under them.
+        "ipn.eg",
+        "api.ipn.eg",
+        "instapay.eg",
+        "www.instapay.eg",
+        "egyptianbanks.com",
+        "meezadigital.egyptianbanks.com",
     ] {
         assert!(bundled_matches(host), "{host}");
     }
@@ -217,6 +228,10 @@ fn leaves_ordinary_hosts_alone() {
         "cloudflare.com",
         "fox.com",
         "notx.com",
+        // Other companies' names that only look like the payment network's.
+        "ipn.eg.example",
+        "notipn.eg",
+        "instapay.com",
         // Next to the newer groups: their domains' public sites and other hosts, and hosts
         // left out because they cost filtering or rest on no evidence.
         "login.microsoftonline.com",

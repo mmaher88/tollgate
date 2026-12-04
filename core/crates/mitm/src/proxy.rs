@@ -31,14 +31,22 @@ use crate::limits::{
 use crate::request::NoResponse;
 use crate::shutdown::{self, Shutdown};
 use crate::throttle::LogThrottle;
-use crate::upstream::{Pool, PoolOptions, UpstreamError, certificate_problem, is_unreachable};
+use crate::upstream::{
+    Pool, PoolOptions, UpstreamError, certificate_problem, closed_without_response, is_unreachable,
+};
 use crate::{CertAuthority, ServeOptions, connect, forward};
 
 /// TLS sessions remembered for resumption across intercepted connections.
 const TLS_SESSION_CACHE: usize = 256;
-/// An upstream failure logged at info level (see [`State::log_upstream_failure`]) is
-/// logged at most once in this interval for each host.
+/// An upstream failure (see [`State::log_upstream_failure`]) is logged at info level at
+/// most once in this interval for each host and kind of failure.
 const UPSTREAM_LOG_INTERVAL: Duration = Duration::from_secs(60);
+/// What a client did to its connection that may be an app failing (see
+/// [`State::log_client`]) is logged at info level at most once in this interval for each
+/// host and kind. Longer than for upstream failures: a client that trusts us does these
+/// things too now and then (a connection opened ahead and never used, a race lost), and
+/// one line says which host it was.
+const CLIENT_LOG_INTERVAL: Duration = Duration::from_secs(10 * 60);
 /// Each cause of refusing a blocked host a blocked connection is logged at info level at most
 /// once in this interval.
 const REFUSED_LOG_INTERVAL: Duration = Duration::from_secs(60);
@@ -114,24 +122,58 @@ pub(crate) struct State {
     /// Serves intercepted and blocked connections: HTTP/1.1 or HTTP/2, with the mandatory
     /// limits.
     pub(crate) server: auto::Builder<TokioExecutor>,
-    /// Keeps the upstream failures logged at info level to one line per host a minute.
+    /// Keeps the upstream failures logged at info level to one line a minute for each
+    /// host and kind of failure.
     pub(crate) upstream_log: LogThrottle,
+    /// Keeps what clients do to their connections (see [`State::log_client`]) to one info
+    /// line in [`CLIENT_LOG_INTERVAL`] for each host and kind.
+    pub(crate) client_log: LogThrottle,
     /// Keeps blocked hosts refused a blocked connection (see `crate::connect`) to one info
     /// line a minute for each cause.
     pub(crate) refused_log: LogThrottle,
 }
 
 impl State {
-    /// Logs a failed upstream request to `authority`. An unreachable host, and a server
-    /// whose certificate the client would reject too (see [`info_level_failure`]), are
-    /// logged at info level, which the tunnel's log shows, at most once a minute per host;
-    /// anything else at debug level.
+    /// Logs a failed upstream request to `authority`, with the kind of failure (see
+    /// [`failure_kind`]): at info level, which the tunnel's log shows, at most once a
+    /// minute for each host and kind, and at debug level otherwise. Every failure is one
+    /// the client sees, as a `502` or a closed connection. The tunnel passes nothing below
+    /// info to the device's log, and a client's own lines there name the host only by a
+    /// hash, so without this line nothing says which host an app's request failed on.
     pub(crate) fn log_upstream_failure(&self, authority: &str, error: &UpstreamError) {
-        let Some(what) = info_level_failure(error) else {
-            return log::debug!("upstream {authority}: {error}");
-        };
-        if self.upstream_log.allow(authority) {
+        let what = failure_kind(error);
+        if self.upstream_log.allow(&format!("{what} {authority}")) {
             log::info!("upstream {authority}: {what} ({error})");
+        } else {
+            log::debug!("upstream {authority}: {what} ({error})");
+        }
+    }
+
+    /// Logs that the passthrough host `authority` could not be dialed, so its client saw
+    /// its connection close: as [`State::log_upstream_failure`] does for an intercepted
+    /// host, and under the same limit. A host that is never filtered fails here or
+    /// nowhere the proxy can see.
+    pub(crate) fn log_passthrough_failure(&self, authority: &str, error: &UpstreamError) {
+        if self.upstream_log.allow(&format!("passthrough {authority}")) {
+            log::info!("passthrough {authority}: unreachable ({error})");
+        } else {
+            log::debug!("passthrough {authority}: unreachable ({error})");
+        }
+    }
+
+    /// Logs `message`, about what a client did to its connection for `host` that may be an
+    /// app failing on the host without anything being learned from it (`kind`: a
+    /// handshake that failed or timed out, an alert that taught nothing, a connection
+    /// closed without a request): at info level at most once in [`CLIENT_LOG_INTERVAL`]
+    /// for each host and kind, and at debug level otherwise. The problem report of
+    /// 2026-12-04, "Instapay not working", counts six connections closed after the
+    /// handshake without a request and a silent refusal that taught nothing, and no line
+    /// of its log names a host for any of them.
+    pub(crate) fn log_client(&self, kind: &str, host: &str, message: &str) {
+        if self.client_log.allow(&format!("{kind} {host}")) {
+            log::info!("{message}");
+        } else {
+            log::debug!("{message}");
         }
     }
 
@@ -163,20 +205,24 @@ impl State {
     }
 }
 
-/// What an upstream failure logged at info level is called in the line, or `None` for one
-/// logged at debug level. Info level is for failures that name a host worth knowing and
-/// that nothing else logs at info: an unreachable host, and a server whose certificate the
-/// client would reject too (see `upstream::certificate_problem`), which is never learned as
-/// a pin, so `upstream::learn_from_failure` does not log it. The tunnel passes nothing
-/// below info to the device's log, and a client's own lines there name the host only by a
-/// hash, so without this line nothing says which host an app's `502` came from.
-fn info_level_failure(error: &UpstreamError) -> Option<&'static str> {
+/// What an upstream failure is called in its log line: an unreachable host; a server
+/// whose certificate the client would reject too (see `upstream::certificate_problem`); a
+/// server that took the request and closed the connection before any response (see
+/// `upstream::closed_without_response`), as one does that expects something of its client
+/// that the proxy does not send; a request that was not sent for lack of an upstream
+/// connection; and anything else, which includes the failures that may teach a pin (for
+/// which `upstream::learn_from_failure` has a line of its own when it does).
+fn failure_kind(error: &UpstreamError) -> &'static str {
     if is_unreachable(error) {
-        Some("unreachable")
+        "unreachable"
     } else if certificate_problem(error).is_some() {
-        Some("certificate rejected")
+        "certificate rejected"
+    } else if closed_without_response(error) {
+        "closed without a response"
+    } else if let UpstreamError::Exhausted = error {
+        "not sent"
     } else {
-        None
+        "failed"
     }
 }
 
@@ -282,6 +328,7 @@ pub async fn serve_with_options(
         sessions: ServerSessionMemoryCache::new(TLS_SESSION_CACHE),
         server,
         upstream_log: LogThrottle::new(UPSTREAM_LOG_INTERVAL),
+        client_log: LogThrottle::new(CLIENT_LOG_INTERVAL),
         refused_log: LogThrottle::new(REFUSED_LOG_INTERVAL),
         options,
     });
@@ -383,10 +430,10 @@ mod tests {
     }
 
     #[test]
-    fn unreachable_hosts_and_certificates_the_client_would_reject_are_logged_at_info() {
+    fn every_upstream_failure_has_a_name_for_its_log_line() {
         let refused = io::Error::from(io::ErrorKind::ConnectionRefused);
         for error in [UpstreamError::Timeout, UpstreamError::Connect(refused)] {
-            assert_eq!(info_level_failure(&error), Some("unreachable"), "{error}");
+            assert_eq!(failure_kind(&error), "unreachable", "{error}");
         }
 
         // What rustls reports is the variant with context.
@@ -415,23 +462,19 @@ mod tests {
             CertificateError::Revoked,
         ] {
             let failure = certificate(error.clone());
-            assert_eq!(
-                info_level_failure(&failure),
-                Some("certificate rejected"),
-                "{error:?}"
-            );
+            assert_eq!(failure_kind(&failure), "certificate rejected", "{error:?}");
         }
 
-        // An unverified certificate is learned as a pin, which `learn_from_failure` logs;
-        // the rest name nothing worth a line at info level.
+        // An unverified certificate may be learned as a pin, which `learn_from_failure`
+        // logs as well, and an alert is the server's refusal of the proxy.
         for error in [
             certificate(CertificateError::UnknownIssuer),
             tls_failure(rustls::Error::AlertReceived(
                 AlertDescription::InternalError,
             )),
-            UpstreamError::Exhausted,
         ] {
-            assert_eq!(info_level_failure(&error), None, "{error}");
+            assert_eq!(failure_kind(&error), "failed", "{error}");
         }
+        assert_eq!(failure_kind(&UpstreamError::Exhausted), "not sent");
     }
 }
